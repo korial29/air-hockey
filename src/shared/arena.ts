@@ -242,16 +242,15 @@ export const obstacles = (
 };
 
 /**
- * Rink geometry for a number of players. The area grows with the players so each keeps the same
- * room past 3: size = √(players / 3) on each side, from 1 (up to 3 players) to MAX_SIZE (12 and
- * more): 8 players play on ×1.63. It used to be √(players / 2): with 8 players the rink was twice
- * as big on the same screen, the paddles drawn at half size, too small to play.
+ * Rink geometry for a number of players. The rink is MAX_SIZE on each side whatever the players:
+ * room to play, and a table's rink no longer changes size under its players. It used to grow as
+ * √(players / 3), from 1 (up to 3 players) to MAX_SIZE (12 and more).
  * Obstacles: 8 - players, from 7 (1 player) down to none from 8 players on: the more players, the
  * fewer obstacles, the room is theirs (the user's call; it was the other way round). Always in
  * mirrored pairs plus, when odd, a penguin on the centre line.
  */
 export const layout = (players: number): { size: number; count: number } => ({
-  size: Math.min(MAX_SIZE, Math.max(1, Math.sqrt(players / 3))),
+  size: MAX_SIZE,
   count: Math.min(7, Math.max(0, 8 - players)),
 });
 

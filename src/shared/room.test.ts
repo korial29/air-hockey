@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_NAME, MAX_PLAYERS, SNAP_EVERY, TICK_HZ } from './constants';
+import { MAX_NAME, MAX_PLAYERS, MAX_SIZE, SNAP_EVERY, TICK_HZ } from './constants';
 import { decodeSnapshot, encodeInput } from './protocol';
 import type { ServerText } from './protocol';
 import { spawnPoint } from './physics';
@@ -166,7 +166,7 @@ describe('Room', () => {
         round: 0,
         wins: [0, 0],
         arena: 'ice',
-        size: 1,
+        size: MAX_SIZE,
         count: 7,
         seed: physics.seeds[0],
         goals: 5,
@@ -273,8 +273,8 @@ describe('Room', () => {
     }
     const snap = decodeSnapshot(binaries(c).at(-1)!)!;
     // Team 1 had one paddle left, so the newcomer takes spot #1 of team 1, on the rink of 4
-    // players (the puck is still waiting at its serve spot, so the rink grew).
-    const at = (v: number) => Math.round(v * Math.sqrt(4 / 3) * 16) / 16;
+    // players (the puck is still waiting at its serve spot: same size, fewer obstacles).
+    const at = (v: number) => Math.round(v * MAX_SIZE * 16) / 16;
     expect(snap.paddles.find(p => p.id === me(c).id)).toMatchObject({ x: at(1200), y: at(200) });
     // Every spot off the obstacles where they stand: on joining, and on the new rink.
     for (const [, , , obs] of vi.mocked(spawnPoint).mock.calls) {
@@ -316,12 +316,12 @@ describe('Room', () => {
   it('clamps inputs to the team half', async () => {
     const { clampPaddle } = await import('./physics');
     const a = join(room);
-    room.receive(a, encodeInput(1500, 300));
-    expect(clampPaddle).toHaveBeenLastCalledWith(0, 1500, 300, 1);
+    room.receive(a, encodeInput(2500, 300));
+    expect(clampPaddle).toHaveBeenLastCalledWith(0, 2500, 300, MAX_SIZE);
     for (let i = 0; i < SNAP_EVERY; i++) {
       room.tick();
     }
-    expect(decodeSnapshot(binaries(a)[0])!.paddles).toEqual([{ id: 0, x: 800, y: 300 }]);
+    expect(decodeSnapshot(binaries(a)[0])!.paddles).toEqual([{ id: 0, x: 1600, y: 300 }]);
 
     room.receive(a, new ArrayBuffer(3));
     expect(clampPaddle).toHaveBeenCalledTimes(1);
@@ -572,8 +572,8 @@ describe('Room tournament', () => {
     expect(snap(a)).toMatchObject({
       score: [0, 0],
       paddles: [
-        { x: 400, y: 100 },
-        { x: 1200, y: 100 },
+        { x: 800, y: 200 },
+        { x: 2400, y: 200 },
       ],
     });
 
@@ -641,7 +641,7 @@ describe('Room tournament', () => {
       ticks(2);
       // A fifth player calls for a bigger rink: refit, told to everyone with the time left.
       const c = join(room, 'C');
-      const z = Math.sqrt(5 / 3);
+      const z = MAX_SIZE;
       expect(lastMatch(c)).toMatchObject({ phase: 'ready', round: 1, left: left(2) });
       expect(lastMatch(a)).toMatchObject({ phase: 'ready', size: z, left: left(2) });
       expect(snap(c).paddles.map(p => p.x)).toEqual(
@@ -651,7 +651,7 @@ describe('Room tournament', () => {
       room.disconnect(c);
       expect(lastMatch(a)).toMatchObject({
         phase: 'ready',
-        size: Math.sqrt(4 / 3),
+        size: MAX_SIZE,
         left: left(2 + SNAP_EVERY),
       });
       ticks(READY - 2 - SNAP_EVERY - 1);
@@ -668,7 +668,12 @@ describe('Room tournament', () => {
       const late = join(room, 'late');
       expect(matches(conns[0])).toHaveLength(n);
       expect(texts(late).map(m => m.t)).toEqual(['roster', 'match']);
-      expect(lastMatch(late)).toMatchObject({ phase: 'ready', size: 2, count: 0, left: left(3) });
+      expect(lastMatch(late)).toMatchObject({
+        phase: 'ready',
+        size: MAX_SIZE,
+        count: 0,
+        left: left(3),
+      });
     });
 
     it('skips the countdown at readySec 0', () => {
@@ -708,7 +713,7 @@ describe('Room tournament', () => {
     room.disconnect(b);
     room.disconnect(c);
     room.disconnect(d);
-    expect(lastMatch(a)).toMatchObject({ phase: 'wait', size: 1, seed: seed(0.75) });
+    expect(lastMatch(a)).toMatchObject({ phase: 'wait', size: MAX_SIZE, seed: seed(0.75) });
     expect(physics.seeds.at(-1)).toBe(seed(0.75));
     expect(new Set(physics.seeds.map(String)).size).toBe(4);
     expect(seed(0.999999999)).toBeLessThan(2 ** 32);
@@ -799,8 +804,8 @@ describe('Room tournament', () => {
     expect(snap(a)).toMatchObject({
       score: [0, 0],
       paddles: [
-        { x: 400, y: 100 },
-        { x: 1200, y: 100 },
+        { x: 800, y: 200 },
+        { x: 2400, y: 200 },
       ],
     });
   });
@@ -1074,7 +1079,7 @@ describe('Room tournament', () => {
       room.disconnect(b);
       // Same size and count for 1 player as for 2: the scene alone calls for a fresh world.
       expect(told(a, n)).toEqual(['wait ice']);
-      expect(lastMatch(a)).toMatchObject({ round: 0, size: 1, count: 7 });
+      expect(lastMatch(a)).toMatchObject({ round: 0, size: MAX_SIZE, count: 7 });
       expect(physics.arenas.at(-1)).toBe('ice');
       // Back to a match: round 1 on ice.
       join(room, 'B');
@@ -1124,14 +1129,14 @@ describe('Room tournament', () => {
       const { clampPaddle } = await import('./physics');
       const a = join(room, 'A');
       join(room, 'B');
-      expect(rink(a)).toEqual([1, 6]);
+      expect(rink(a)).toEqual([MAX_SIZE, 6]);
 
-      // Four newcomers during the countdown: the rink grows at once, told to everyone, paddles
-      // respawned on it, the puck on its scaled serve spot.
+      // Four newcomers during the countdown: fewer obstacles at once, told to everyone, paddles
+      // respawned on the rink, the same size.
       const c = join(room, 'C');
       ['D', 'C2', 'D2'].forEach(name => join(room, name));
-      expect(lastMatch(a)).toMatchObject({ phase: 'ready', round: 1, size: Math.SQRT2, count: 2 });
-      expect(rink(c)).toEqual([Math.SQRT2, 2]);
+      expect(lastMatch(a)).toMatchObject({ phase: 'ready', round: 1, size: MAX_SIZE, count: 2 });
+      expect(rink(c)).toEqual([MAX_SIZE, 2]);
       // As many obstacle states as obstacles on the new rink, all of them intact.
       expect(snap(a).obs).toEqual(
         Array(2).fill({ hits: 0, since: -1, angle: 0, times: 0, cast: -1, victim: 0, lag: 0 }),
@@ -1139,10 +1144,10 @@ describe('Room tournament', () => {
       expect(snap(a).paddles.map(p => [p.x, p.y])).toEqual(
         [100, 100, 200, 200, 300, 300]
           .map((y, i) => [i % 2 ? 1200 : 400, y])
-          .map(([x, y]) => [x * Math.SQRT2, y * Math.SQRT2].map(v => Math.round(v * 16) / 16)),
+          .map(([x, y]) => [x * MAX_SIZE, y * MAX_SIZE].map(v => Math.round(v * 16) / 16)),
       );
       room.receive(c, encodeInput(1500, 300));
-      expect(clampPaddle).toHaveBeenLastCalledWith(0, 1500, 300, Math.SQRT2);
+      expect(clampPaddle).toHaveBeenLastCalledWith(0, 1500, 300, MAX_SIZE);
 
       // In play: a newcomer gets the current rink, nobody else is bothered.
       start();
@@ -1154,11 +1159,11 @@ describe('Room tournament', () => {
       join(room, 'F');
       expect(matches(a)).toHaveLength(n);
       expect(physics.rinks).toHaveLength(made);
-      expect(rink(e)).toEqual([Math.SQRT2, 2]);
+      expect(rink(e)).toEqual([MAX_SIZE, 2]);
 
       // The next serve (after a goal) fits the 8 players, no obstacles left, the score kept.
       goal(0);
-      expect(lastMatch(a)).toMatchObject({ phase: 'play', size: Math.sqrt(8 / 3), count: 0 });
+      expect(lastMatch(a)).toMatchObject({ phase: 'play', size: MAX_SIZE, count: 0 });
       expect(snap(a).score).toEqual([1, 0]);
     });
 
@@ -1170,38 +1175,38 @@ describe('Room tournament', () => {
       start();
       winRound(a, 0);
       nextRound();
-      expect(rink(a)).toEqual([Math.sqrt(10 / 3), 0]);
+      expect(rink(a)).toEqual([MAX_SIZE, 0]);
       goal(0);
       touch(me(a).id);
       // Team 1 empties with the puck in play: waiting with 5 players, told once.
       const n = matches(a).length;
       [1, 3, 5, 7, 9].forEach(i => room.disconnect(conns[i]));
       expect(matches(a).slice(n)).toEqual([
-        expect.objectContaining({ phase: 'wait', size: Math.sqrt(5 / 3), count: 3 }),
+        expect.objectContaining({ phase: 'wait', size: MAX_SIZE, count: 3 }),
       ]);
       const s = snap(a);
       expect(s.score).toEqual([1, 0]);
       expect(s.paddles.map(p => p.x)).toEqual(
-        [400, 400, 400, 400, 400].map(x => Math.round(x * Math.sqrt(5 / 3) * 16) / 16),
+        [400, 400, 400, 400, 400].map(x => Math.round(x * MAX_SIZE * 16) / 16),
       );
 
-      // Three more leave: back to size 1, told to the others; one joins on team 1: a new match.
+      // Three more leave: back to 6 obstacles, told to the others; one joins on team 1: a new match.
       [2, 4, 6].forEach(i => room.disconnect(conns[i]));
-      expect(lastMatch(a)).toMatchObject({ phase: 'wait', size: 1, count: 6 });
+      expect(lastMatch(a)).toMatchObject({ phase: 'wait', size: MAX_SIZE, count: 6 });
       expect(snap(a).obs).toHaveLength(6);
       // Respawned on the rink of 2, spots 0 and 1.
       expect(snap(a)).toMatchObject({
         score: [1, 0],
         paddles: [
-          { x: 400, y: 100 },
-          { x: 400, y: 200 },
+          { x: 800, y: 200 },
+          { x: 800, y: 400 },
         ],
       });
       const g = join(room, 'G');
       expect(lastMatch(g)).toMatchObject({
         phase: 'ready',
         round: 1,
-        size: 1,
+        size: MAX_SIZE,
         count: 5,
       });
       expect(texts(g).map(m => m.t)).toEqual(['roster', 'match']);
@@ -1210,12 +1215,12 @@ describe('Room tournament', () => {
     it('tells a newcomer while waiting once, rink changed or not', () => {
       const a = join(room, 'A');
       expect(texts(a).map(m => m.t)).toEqual(['roster', 'match']);
-      expect(rink(a)).toEqual([1, 7]);
-      expect(physics.rinks).toEqual([[1, 7]]);
+      expect(rink(a)).toEqual([MAX_SIZE, 7]);
+      expect(physics.rinks).toEqual([[MAX_SIZE, 7]]);
       room.disconnect(a);
       expect(physics.rinks).toEqual([
-        [1, 7],
-        [1, 7],
+        [MAX_SIZE, 7],
+        [MAX_SIZE, 7],
       ]);
     });
   });
@@ -1311,7 +1316,7 @@ describe('Room tables', () => {
   it('keeps one table up to rules.table players, nothing more on the wire', () => {
     const conns = players(4);
     ticks(READY);
-    expect(lastMatch(conns[0])).toMatchObject({ phase: 'play', size: Math.sqrt(4 / 3), count: 4 });
+    expect(lastMatch(conns[0])).toMatchObject({ phase: 'play', size: MAX_SIZE, count: 4 });
     expect(lastMatch(conns[0]).table).toBeUndefined();
     expect(lastMatch(conns[0]).boards).toBeUndefined();
     expect(lastRoster(conns[0]).players.every(p => p.table === undefined)).toBe(true);
@@ -1338,7 +1343,7 @@ describe('Room tables', () => {
       expect(m).toMatchObject({
         phase: 'ready',
         table: i,
-        size: Math.sqrt(Math.max(3, sizes[i]) / 3),
+        size: MAX_SIZE,
       });
       expect(m.boards).toHaveLength(sizes.length);
     });
@@ -1493,7 +1498,7 @@ describe('Room tables', () => {
     ticks(READY);
     conns.filter(x => me(x).team === 1).forEach(x => room.disconnect(x));
     const c = conns[0];
-    expect(lastMatch(c)).toMatchObject({ phase: 'wait', size: Math.sqrt(4 / 3) });
+    expect(lastMatch(c)).toMatchObject({ phase: 'wait', size: MAX_SIZE });
     expect(lastMatch(c).table).toBeUndefined();
     ticks(SNAP_EVERY);
     expect(decodeSnapshot(binaries(c).at(-1)!)!.paddles).toHaveLength(4);
