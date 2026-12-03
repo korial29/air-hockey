@@ -1320,6 +1320,26 @@ export const countdown = (label: string, q: number, color = '#fff') => {
 const side = (t?: Team) => (t ? 'Right' : 'Left');
 
 /**
+ * Round message, past one table: who won the receiver's table while the others play, and those
+ * tables' scores; then who won the round, the rounds won.
+ */
+const result = ({ round, winner, won, table = 0, boards, wins = [0, 0] }: Partial<MatchState>) =>
+  winner == null
+    ? [
+        `${side(won)} wins table ${table + 1}`,
+        'Waiting for ' +
+          (boards ?? [])
+            .map((b, i) => (b.winner == null ? `table ${i + 1} ${b.score.join(':')}` : ''))
+            .filter(Boolean)
+            .join(', '),
+      ]
+    : [`${side(winner)} wins round ${round}`, `Left ${wins.join(' – ')} Right`];
+
+/** Past one table: which one, of how many. */
+const at = ({ table, boards }: Partial<MatchState>) =>
+  boards ? ` · table ${(table ?? 0) + 1}/${boards.length}` : '';
+
+/**
  * Each team in its band beside its goal (WIDE, a phone on its side): its score, a dot per round
  * (lit for each one won), its roster; the round and the target at the foot of the left band (the
  * full screen button sits at the foot of the right one); the messages over the rink, on a dark
@@ -1330,8 +1350,9 @@ const bands = (
   you: number,
   score: string,
   label: string,
-  { phase, round = 0, rounds = 0, goals, wins = [0, 0], winner }: Partial<MatchState>,
+  m: Partial<MatchState>,
 ) => {
+  const { phase, round = 0, rounds = 0, goals, wins = [0, 0] } = m;
   const lh = f * 1.1;
   const on = phase == 'play' || phase == 'ready';
   // Rows left for names under the dots, above the foot lines.
@@ -1356,25 +1377,22 @@ const bands = (
   });
   if (on) {
     text(`Round ${round}/${rounds}`, SIDE / 2, H - f * 2.2, f, 'center', '#fffb', SIDE - f / 2);
-    text(`first to ${goals}`, SIDE / 2, H - f, f, 'center', '#fffb', SIDE - f / 2);
+    text(`first to ${goals}${at(m)}`, SIDE / 2, H - f, f, 'center', '#fffb', SIDE - f / 2);
   }
   const pill = (s: string, y: number, size: number) => {
     const w = width(s, size) + size;
     rect(SIDE + (W - w) / 2, y - size * 0.8, w, size * 1.6, '#08131dcc');
     text(s, SIDE + W / 2, y, size, 'center', label ? '#fc3' : '#fff', W - f);
   };
-  const say =
-    label ||
-    (phase == 'break'
-      ? `${side(winner)} wins round ${round}`
-      : phase == 'wait'
-        ? 'Waiting for a player on each side'
-        : '');
+  const [say, sub] =
+    label || phase != 'break'
+      ? [label || (phase == 'wait' ? 'Waiting for a player on each side' : '')]
+      : result(m);
   if (say) {
     pill(say, H * 0.3, Math.max(f * 1.3, 60));
   }
-  if (phase == 'break' && !label) {
-    pill(`Left ${wins.join(' – ')} Right`, H * 0.3 + Math.max(f * 2.4, 110), f);
+  if (sub) {
+    pill(sub, H * 0.3 + Math.max(f * 2.4, 110), f);
   }
 };
 
@@ -1394,25 +1412,18 @@ export const hud = (
     bands(players, you, score, label, m);
     return;
   }
-  const { phase, round = 0, rounds, goals, wins = [0, 0], winner } = m;
+  const { phase, round = 0, rounds, goals, wins = [0, 0] } = m;
   const brk = phase == 'break';
-  text(
-    brk ? `${side(winner)} wins round ${round}` : score,
-    W / 2,
-    TOP * 0.36,
-    Math.max(f * 1.5, 90),
-    'center',
-    '#fff',
-    W - f * 2,
-  );
+  const [won, sub] = result(m);
+  text(brk ? won : score, W / 2, TOP * 0.36, Math.max(f * 1.5, 90), 'center', '#fff', W - f * 2);
   text(
     label ||
       (brk
-        ? `Left ${wins.join(' – ')} Right`
+        ? sub
         : phase == 'wait'
           ? 'Waiting for a player on each side'
           : phase == 'play' || phase == 'ready'
-            ? `Round ${round}/${rounds} · ${wins.join('–')} · first to ${goals}`
+            ? `Round ${round}/${rounds} · ${wins.join('–')} · first to ${goals}${at(m)}`
             : ''),
     W / 2,
     TOP * 0.8,

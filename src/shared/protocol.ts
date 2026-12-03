@@ -2,7 +2,7 @@
 // Text frames carry rare JSON messages (join, roster, goal, full).
 // Binary frames carry the hot path: inputs (client → host) and snapshots (host → client).
 import { SCALE } from './constants';
-import type { Arena, Phase, PlayerInfo, Rank, Snapshot, Team } from './types';
+import type { Arena, Board, Phase, PlayerInfo, Rank, Snapshot, Team } from './types';
 
 /** `ping`: the client's clock (ms), sent back as is in a `pong` to measure the round trip. */
 export type ClientText = { t: 'join'; name: string } | { t: 'ping'; n: number };
@@ -10,6 +10,8 @@ export type ClientText = { t: 'join'; name: string } | { t: 'ping'; n: number };
 export type ServerText =
   | { t: 'roster'; you: number; players: PlayerInfo[] }
   | { t: 'goal'; team: Team; score: [number, number] }
+  /** Past one table: every table's score, to the other tables' players on a goal or a win. */
+  | { t: 'boards'; boards: Board[] }
   | { t: 'full' }
   | { t: 'pong'; n: number }
   | {
@@ -33,10 +35,21 @@ export type ServerText =
        * everyone counts down to the same moment, give or take their latency.
        */
       left?: number;
-      /** 'break': the team that won the round. 'end': the team that won the match. */
+      /**
+       * 'break': the team that won the round (most tables won, see Room). 'end': the team that
+       * won the match.
+       */
       winner?: Team;
       /** 'break' and 'end': everyone who played this match, best points first. */
       ranking?: Rank[];
+      /**
+       * Past one table: the receiver's table, from 0, and every table's score. A table done with
+       * the round gets 'break' before the others, `winner` unset until the round is over.
+       */
+      table?: number;
+      boards?: Board[];
+      /** The team that won the round at the receiver's table, once it did. */
+      won?: Team;
     };
 
 export const MSG_INPUT = 1;

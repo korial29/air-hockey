@@ -6,6 +6,15 @@ export interface PlayerInfo {
   /** CSS colour, unique within the room. */
   color: string;
   team: Team;
+  /** The table it plays at this round, from 0: only in a match of several tables. */
+  table?: number;
+}
+
+/** One table of a round, as everyone sees it in a match of several. */
+export interface Board {
+  score: [number, number];
+  /** The team that won the round at this table, once it did. */
+  winner?: Team;
 }
 
 export interface Puck {
@@ -154,6 +163,13 @@ export interface Rules {
   breakSec: number;
   /** Time the final ranking stays on screen before a new match, in seconds. */
   endSec: number;
+  /**
+   * Players per table: past it, each round deals the players to tables played in parallel, as
+   * few as that takes, both teams at each (see Room). Default 4.
+   */
+  table: number;
+  /** Players in a room: the next one is told it is full. Default MAX_PLAYERS. */
+  players: number;
 }
 
 /**

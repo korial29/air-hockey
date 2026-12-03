@@ -47,6 +47,13 @@ export const GHOST = 3 * TICK_HZ;
 /** Ticks a genie's spell paralyses the paddle that shot the puck at it (5 s). */
 export const STUN = 5 * TICK_HZ;
 
+/**
+ * Players in a room by default. A table of 4 costs the host about 2 % of a core and sends each
+ * player 60 snapshots of ~70 bytes a second: 16 (4 tables) is far from any limit of either.
+ */
+export const MAX_PLAYERS = 16;
+export const MAX_NAME = 16;
+
 /** Default match rules. */
 export const RULES: Rules = {
   arena: ['ice', 'sea', 'desert'],
@@ -61,7 +68,6 @@ export const RULES: Rules = {
   readySec: 3,
   breakSec: 3,
   endSec: 15,
+  table: 4,
+  players: MAX_PLAYERS,
 };
-
-export const MAX_PLAYERS = 16;
-export const MAX_NAME = 16;

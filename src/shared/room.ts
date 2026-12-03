@@ -1,10 +1,11 @@
 import { layout, scene } from './arena';
-import { MAX_NAME, MAX_PLAYERS, RULES, SNAP_EVERY, TICK_HZ } from './constants';
+import { MAX_NAME, RULES, SNAP_EVERY, TICK_HZ } from './constants';
 import { clampPaddle, createWorld, skate, spawnPoint, standing, step } from './physics';
 import { decodeInput, encodeSnapshot, parseText } from './protocol';
 import type { ClientText, ServerText } from './protocol';
 import type {
   Arena,
+  Board,
   Conn,
   Every,
   Paddle,
@@ -18,10 +19,21 @@ import type {
 
 type Match = Extract<ServerText, { t: 'match' }>;
 
+/** One game of the match: its own rink, puck and players, at most rules.table of them. */
+interface Table {
+  world: World;
+  /** Last toucher of the puck; none after a serve or a goal. */
+  last?: Player;
+  /** The round is over here: the team that won it, -1 when a side emptied with nobody to win. */
+  done?: Team | -1;
+}
+
 interface Player {
   conn: Conn;
   info: PlayerInfo;
   paddle: Paddle;
+  /** The table it plays at. */
+  t: Table;
   /** Stats of the current match; absent until the player is part of one. */
   rank?: Rank;
 }
@@ -53,18 +65,34 @@ const unique = (name: string, taken: string[]): string => {
 const fresh = (info: PlayerInfo): Rank => ({ ...info, points: 0, goals: 0, hits: 0 });
 /** A new seed for the icebergs (vortices, whirlwinds), never 0 (the fixed layout). */
 const seed = (): number => 1 + ((Math.random() * 0xfffffffe) >>> 0);
-const idle = ({ goals, rounds }: Rules, { arena, size, count, seed }: World): Match => ({
+const idle = ({ goals, rounds }: Rules): Match => ({
   t: 'match',
   phase: 'wait',
   round: 0,
   wins: [0, 0],
-  arena,
-  size,
-  count,
-  seed,
+  arena: 'ice',
+  size: 1,
+  count: 0,
+  seed: 0,
   goals,
   rounds,
 });
+
+/** Players per team of a list of paddles. */
+const sides = (paddles: Paddle[]): number[] => {
+  const n = [0, 0];
+  paddles.forEach(p => n[p.team]++);
+  return n;
+};
+
+/** a, shuffled in place. */
+const shuffle = <T>(a: T[]): T[] => {
+  for (let i = a.length; i > 1;) {
+    const j = Math.floor(Math.random() * i--);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+};
 
 const setEvery: Every = (cb, ms) => {
   const id = setInterval(cb, ms);
@@ -72,13 +100,20 @@ const setEvery: Every = (cb, ms) => {
 };
 
 /**
- * One game, transport-agnostic. The Node server and the local host tab both
+ * One match, transport-agnostic. The Node server and the local host tab both
  * drive a Room: they feed it connections and frames, the room answers through Conn.send.
+ *
+ * A tournament past rules.table players: each round the players are dealt to tables of at most
+ * that many, played in parallel, each on its own rink, both teams at every table. A round ends
+ * once every table has a winner; the team that won the most tables wins it (see end).
  */
 export class Room {
   /** Every connected peer; null until it joins. */
   private peers = new Map<Conn, Player | null>();
-  private world: World;
+  /** The tables of the round; one while waiting. Never empty. */
+  private tables: Table[];
+  /** Winners of the round's tables, in the order they finished. */
+  private order: Team[] = [];
   /** Room ticks, frozen phases included: the snapshot cadence. */
   private ticks = 0;
   private halt: (() => void) | undefined;
@@ -87,8 +122,6 @@ export class Room {
   private m: Match;
   /** Ticks left in 'ready', 'break' or 'end'. */
   private timer = 0;
-  /** Last toucher of the puck; none after a serve or a goal. */
-  private last: Player | undefined;
   /**
    * Everyone who played the current match, left ones included, in the order their points last
    * changed: the stable sort of the ranking then puts whoever reached a total first ahead.
@@ -99,8 +132,8 @@ export class Room {
   public constructor(rules: Partial<Rules> = {}) {
     this.rules = { ...RULES, ...rules };
     // The rink of layout(0); fit() and next() move the world onto the one the players call for.
-    this.world = this.empty();
-    this.m = idle(this.rules, this.world);
+    this.tables = [this.empty()];
+    this.m = idle(this.rules);
   }
 
   /** Number of joined players. */
@@ -127,7 +160,7 @@ export class Room {
     }
     const input = p && decodeInput(data);
     if (input) {
-      [p.paddle.tx, p.paddle.ty] = clampPaddle(p.info.team, input.x, input.y, this.world.size);
+      [p.paddle.tx, p.paddle.ty] = clampPaddle(p.info.team, input.x, input.y, p.t.world.size);
     }
   }
 
@@ -138,8 +171,12 @@ export class Room {
     if (!p) {
       return;
     }
-    const w = this.world;
+    const { t } = p;
+    const w = t.world;
     w.paddles = w.paddles.filter(q => q !== p.paddle);
+    if (t.last === p) {
+      t.last = undefined;
+    }
     if (p.rank) {
       p.rank.left = true;
     }
@@ -147,11 +184,18 @@ export class Room {
       this.roster();
     } else {
       // Last one out: the next game starts from 0-0.
-      this.world = this.empty();
+      this.tables = [this.empty()];
       this.ticks = 0;
     }
-    if (!this.sync() && this.fit()) {
-      this.go(this.m.phase);
+    if (this.sync() || this.relay()) {
+      return;
+    }
+    const n = sides(w.paddles);
+    if (this.m.phase === 'play' && t.done === undefined && !(n[0] && n[1])) {
+      // A side of this table emptied mid-round: the other one wins it.
+      this.finish(t, n[0] ? 0 : n[1] ? 1 : -1);
+    } else if (this.fit(t)) {
+      this.tell(t);
     }
   }
 
@@ -160,11 +204,10 @@ export class Room {
     if (!this.size) {
       return;
     }
-    const { rules, m, world: w } = this;
-    const { phase } = m;
+    const { phase } = this.m;
     if (phase === 'ready') {
       // Countdown: the paddles get into position, the puck, the obstacles and w.tick wait.
-      skate(w, 1 / TICK_HZ);
+      this.tables.forEach(t => skate(t.world, 1 / TICK_HZ));
       if (--this.timer < 1) {
         this.go('play');
       }
@@ -178,70 +221,31 @@ export class Room {
         }
       }
     } else {
-      const goal = step(w, 1 / TICK_HZ);
-      // Counted in 'wait' too, on stale or missing ranks that nobody sees.
-      const p = this.players().find(p => p.info.id === w.hit);
-      if (p && p !== this.last) {
-        this.add((this.last = p), rules.hit, 'hits');
-      }
-      if (goal !== -1) {
-        // The last toucher scores, or pays for an own goal. Goals nobody touched count for nobody.
-        if (this.last) {
-          this.add(
-            this.last,
-            this.last.info.team === goal ? rules.goal : -rules.ownGoal,
-            this.last.info.team === goal ? 'goals' : undefined,
-          );
-        }
-        this.last = undefined;
-        this.broadcast(
-          JSON.stringify({ t: 'goal', team: goal, score: [...w.score] } satisfies ServerText),
-        );
-        if (phase === 'play' && w.score[goal] >= rules.goals) {
-          // Round won. Every round is played, one scene each: after the last one the match goes
-          // to the team with the most rounds won (on a tie, rounds being even, to the last
-          // round's). Upset bonus: a smaller team that wins the match gets bigger / smaller times
-          // the points.
-          m.wins[goal]++;
-          const end = m.round >= rules.rounds;
-          const [a, b] = m.wins;
-          const win = end && a != b ? (+(b > a) as Team) : goal;
-          const n = this.teams();
-          const k = Math.round(n[1 - win] / n[win]) || 1;
-          this.players().forEach(p =>
-            this.add(
-              p,
-              (p.info.team === goal ? rules.roundWin : 0) +
-                (end && p.info.team === win ? rules.matchWin * k : 0),
-            ),
-          );
-          this.timer = Math.round((end ? rules.endSec : rules.breakSec) * TICK_HZ);
-          this.go(end ? 'end' : 'break', win);
-        } else if (this.fit()) {
-          // Served again with more or fewer players than the rink was made for.
-          this.go(phase);
-        }
-      }
+      // A table done with the round waits for the others: its paddles move, its puck does not.
+      this.tables.forEach(t => (t.done === undefined ? this.play(t) : skate(t.world, 1 / TICK_HZ)));
     }
     if (++this.ticks % SNAP_EVERY === 0) {
-      // One buffer for everyone: transports must not mutate it. The world tick (u16 on the wire)
+      // One buffer per table: transports must not mutate it. The world tick (u16 on the wire)
       // places the obstacles; it stands still in 'ready', 'break' and 'end', like the penguins.
       // Their state travels as ticks since removal, which survive the wrap.
-      this.broadcast(
-        encodeSnapshot({
-          tick: w.tick,
-          score: w.score,
-          puck: w.puck,
-          paddles: w.paddles,
-          live: w.live,
-          held: w.held,
-          left: w.left,
-          obs: w.obs.map(({ gone, cast = -1, ...o }) => ({
-            ...o,
-            since: gone < 0 ? -1 : w.tick - gone,
-            cast: cast < 0 ? -1 : w.tick - cast,
-          })),
-        }),
+      this.tables.forEach(({ world: w }, i) =>
+        this.cast(
+          i,
+          encodeSnapshot({
+            tick: w.tick,
+            score: w.score,
+            puck: w.puck,
+            paddles: w.paddles,
+            live: w.live,
+            held: w.held,
+            left: w.left,
+            obs: w.obs.map(({ gone, cast = -1, ...o }) => ({
+              ...o,
+              since: gone < 0 ? -1 : w.tick - gone,
+              cast: cast < 0 ? -1 : w.tick - cast,
+            })),
+          }),
+        ),
       );
     }
   }
@@ -277,10 +281,10 @@ export class Room {
     this.halt = undefined;
   }
 
-  /** A world on the rink of layout(0), in the first scene, for a room nobody joined yet. */
-  private empty(): World {
+  /** A table on the rink of layout(0), in the first scene, for a room nobody joined yet. */
+  private empty(): Table {
     const { size, count } = layout(0);
-    return createWorld(scene(this.rules.arena, 0), size, count, seed());
+    return { world: createWorld(scene(this.rules.arena, 0), size, count, seed()) };
   }
 
   /** The scene of the current round: the first one while waiting. */
@@ -292,13 +296,135 @@ export class Room {
     return [...this.peers.values()].filter(p => p !== null);
   }
 
-  private broadcast(data: string | ArrayBuffer): void {
-    this.players().forEach(p => p.conn.send(data));
+  /** To the players of table i. */
+  private cast(i: number, data: string | ArrayBuffer): void {
+    this.players().forEach(p => p.t === this.tables[i] && p.conn.send(data));
+  }
+
+  /** The match message to the players of table t. */
+  private tell(t: Table): void {
+    const i = this.tables.indexOf(t);
+    this.cast(i, this.told(i));
+  }
+
+  /** Every table's score and winner, for a match of several. */
+  private boards(): Board[] | undefined {
+    const { tables } = this;
+    return tables.length > 1
+      ? tables.map(({ world, done }) => ({
+          score: [...world.score],
+          ...(done !== undefined && done >= 0 && { winner: done as Team }),
+        }))
+      : undefined;
+  }
+
+  /**
+   * One step of table t: hits, goals and its round won. Goals and boards go out to its players,
+   * the boards to everyone else.
+   */
+  private play(t: Table): void {
+    const { rules, m } = this;
+    const w = t.world;
+    const goal = step(w, 1 / TICK_HZ);
+    // Counted in 'wait' too, on stale or missing ranks that nobody sees.
+    const p = this.players().find(p => p.t === t && p.info.id === w.hit);
+    if (p && p !== t.last) {
+      this.add((t.last = p), rules.hit, 'hits');
+    }
+    if (goal === -1) {
+      return;
+    }
+    // The last toucher scores, or pays for an own goal. Goals nobody touched count for nobody.
+    const { last } = t;
+    if (last) {
+      const own = last.info.team !== goal;
+      this.add(last, own ? -rules.ownGoal : rules.goal, own ? undefined : 'goals');
+    }
+    t.last = undefined;
+    const i = this.tables.indexOf(t);
+    this.cast(
+      i,
+      JSON.stringify({ t: 'goal', team: goal, score: [...w.score] } satisfies ServerText),
+    );
+    const boards = this.boards();
+    if (boards) {
+      this.tables.forEach(
+        (_, j) =>
+          j !== i && this.cast(j, JSON.stringify({ t: 'boards', boards } satisfies ServerText)),
+      );
+    }
+    if (m.phase === 'play' && w.score[goal] >= rules.goals) {
+      this.finish(t, goal);
+    } else if (this.fit(t)) {
+      // Served again with more or fewer players than the rink was made for.
+      this.tell(t);
+    }
+  }
+
+  /**
+   * Table t is done with the round, won by `winner` (-1: nobody, its players all left): roundWin
+   * to each of its winners. The round ends with the last table; until then t's players see
+   * their table's result, everyone the boards.
+   */
+  private finish(t: Table, winner: Team | -1): void {
+    t.done = winner;
+    t.last = undefined;
+    if (winner >= 0) {
+      this.order.push(winner as Team);
+      this.players().forEach(
+        p => p.t === t && p.info.team === winner && this.add(p, this.rules.roundWin),
+      );
+    }
+    if (this.tables.every(t => t.done !== undefined)) {
+      this.end();
+      return;
+    }
+    this.tables.forEach((u, i) =>
+      this.cast(
+        i,
+        u === t
+          ? this.told(i)
+          : JSON.stringify({ t: 'boards', boards: this.boards()! } satisfies ServerText),
+      ),
+    );
+  }
+
+  /**
+   * Round over at every table. The team that won the most tables wins it; on a tie, the one that
+   * scored the most goals at all tables; then the first to win a table. Every round is played,
+   * one scene each: after the last one the match goes to the team with the most rounds won (on a
+   * tie, rounds being even, to the last round's). Upset bonus: a smaller team that wins the
+   * match gets bigger / smaller times the points.
+   */
+  private end(): void {
+    const { m, rules } = this;
+    const tally = [0, 0];
+    const goals = [0, 0];
+    this.tables.forEach(({ done, world }) => {
+      if (done !== undefined && done >= 0) {
+        tally[done]++;
+      }
+      goals[0] += world.score[0];
+      goals[1] += world.score[1];
+    });
+    const lead = tally[1] - tally[0] || goals[1] - goals[0];
+    const won: Team = lead ? (+(lead > 0) as Team) : (this.order[0] ?? 0);
+    m.wins[won]++;
+    const last = m.round >= rules.rounds;
+    const [a, b] = m.wins;
+    const win = last && a != b ? (+(b > a) as Team) : won;
+    if (last) {
+      const n = this.teams();
+      const k = Math.round(n[1 - win] / n[win]) || 1;
+      this.players().forEach(p => p.info.team === win && this.add(p, rules.matchWin * k));
+    }
+    this.timer = Math.round((last ? rules.endSec : rules.breakSec) * TICK_HZ);
+    this.go(last ? 'end' : 'break', win);
   }
 
   private join(conn: Conn, name: unknown): void {
     const players = this.players();
-    if (players.length >= MAX_PLAYERS) {
+    if (players.length >= this.rules.players) {
       conn.send(JSON.stringify({ t: 'full' } satisfies ServerText));
       return;
     }
@@ -309,8 +435,16 @@ export class Room {
     }
     const n = this.teams();
     const team = n[1] < n[0] ? 1 : 0;
+    // The table still playing with the fewest players, the fewest of its team on a tie: past
+    // rules.table until the next deal rather than leave anyone out.
+    const size = (t: Table) =>
+      (t.done !== undefined ? 1e3 : 0) +
+      t.world.paddles.length * 2 +
+      sides(t.world.paddles)[team] / 64;
+    const t = this.tables.reduce((a, b) => (size(b) < size(a) ? b : a));
+    const w = t.world;
     // On the current rink; fit() may then respawn everyone on a new one (waiting, or puck served).
-    const [x, y] = spawnPoint(team, n[team], this.world.size, standing(this.world));
+    const [x, y] = spawnPoint(team, sides(w.paddles)[team], w.size, standing(w));
     const paddle: Paddle = { id, team, x, y, vx: 0, vy: 0, tx: x, ty: y };
     const info: PlayerInfo = {
       id,
@@ -322,7 +456,7 @@ export class Room {
       color: `hsl(${Math.round((id * 137.508) % 360)} 80% 55%)`,
       team,
     };
-    const player: Player = { conn, info, paddle };
+    const player: Player = { conn, info, paddle, t };
     const { phase } = this.m;
     if (phase !== 'wait' && phase !== 'end') {
       // Back in the same match under the same name: the stats come back.
@@ -334,15 +468,16 @@ export class Room {
       }
       player.rank = Object.assign(r, info);
     }
-    this.world.paddles.push(paddle);
+    w.paddles.push(paddle);
     this.peers.set(conn, player);
     this.roster();
-    if (!this.sync()) {
-      if (this.fit()) {
-        this.go(this.m.phase);
-      } else {
-        conn.send(this.told());
-      }
+    if (this.sync() || this.relay()) {
+      return;
+    }
+    if (this.fit(t)) {
+      this.tell(t);
+    } else {
+      conn.send(this.told(this.tables.indexOf(t)));
     }
   }
 
@@ -361,16 +496,15 @@ export class Room {
     }
   }
 
-  /** Players per team. */
+  /** Players per team, every table. */
   private teams(): number[] {
-    const n = [0, 0];
-    this.world.paddles.forEach(p => n[p.team]++);
-    return n;
+    return sides(this.players().map(p => p.paddle));
   }
 
   /**
-   * Starts a match once both teams have a player, drops back to 'wait' when one empties.
-   * The final ranking stays up for endSec unless the room empties; `due` ends it.
+   * Starts a match once both teams have a player, drops back to 'wait' when one empties: every
+   * player back at one table. The final ranking stays up for endSec unless the room empties;
+   * `due` ends it.
    * Returns whether the phase changed.
    */
   private sync(due?: boolean): boolean {
@@ -380,80 +514,150 @@ export class Room {
     if (!due && (on ? phase !== 'wait' : phase === 'wait' || (phase === 'end' && this.size))) {
       return false;
     }
-    this.m = idle(this.rules, this.world);
+    this.m = idle(this.rules);
     if (on) {
       this.stats = this.players().map(p => (p.rank = fresh(p.info)));
       this.next();
     } else {
-      this.fit();
+      this.seat([this.players()]);
+      this.fit(this.tables[0]);
       this.go('wait');
     }
     return true;
   }
 
   /**
-   * Moves the world onto the rink the joined players call for, in the scene of the round (the
-   * first one while waiting), when that is fair: while waiting, during the countdown, or mid-round
-   * while the puck waits at its serve spot (after a goal) and nobody has touched it yet. Paddles
+   * Seats each group of players at a table of its own: the first group keeps the first world (its
+   * rink is refitted by the caller), the others get a new one. The roster goes out when the
+   * tables change.
+   */
+  private seat(groups: Player[][]): void {
+    const was = this.tables;
+    this.tables = groups.map((g, i) => {
+      const t: Table = i ? this.empty() : { world: was[0].world };
+      t.world.paddles = g.map(p => ((p.t = t), p.paddle));
+      return t;
+    });
+    if (was.length > 1 || groups.length > 1) {
+      this.roster();
+    }
+  }
+
+  /**
+   * Moves table t onto the rink its players call for, in the scene of the round (the first one
+   * while waiting), when that is fair: while waiting, during the countdown, or mid-round while
+   * the puck waits at its serve spot (after a goal) and nobody has touched it yet. Paddles
    * respawn on it (see shape), the puck keeps its serve spot, scaled; the score stays, so does
    * the countdown. The icebergs (vortices) take a new place while waiting, keep the round's one
    * otherwise. The caller tells the clients.
    * Returns whether it did.
    */
-  private fit(): boolean {
-    const { size, count } = layout(this.size);
-    const w = this.world;
+  private fit(t: Table): boolean {
+    const w = t.world;
+    const { size, count } = layout(w.paddles.length);
     const { phase } = this.m;
     if (
-      !(phase === 'wait' || phase === 'ready' || (phase === 'play' && !w.live)) ||
+      !(
+        phase === 'wait' ||
+        phase === 'ready' ||
+        (phase === 'play' && !w.live && t.done === undefined)
+      ) ||
       (size === w.size && count === w.count && w.arena === this.scene())
     ) {
       return false;
     }
     const { x, y } = w.puck;
     const r = size / w.size;
-    this.shape(w.score, phase === 'wait' ? seed() : w.seed);
+    this.shape(t, w.score, phase === 'wait' ? seed() : w.seed);
     if (phase === 'play') {
-      Object.assign(this.world.puck, { x: x * r, y: y * r });
+      Object.assign(w.puck, { x: x * r, y: y * r });
     }
     return true;
   }
 
   /**
-   * The world on the rink for the joined players (layout), in the scene of the round, at tick 0,
-   * where no penguin stands on the centre spot: paddles back to their spawn points, puck served,
-   * every obstacle back and intact (a fresh w.obs, sized to the new count), the icebergs (vortices)
+   * Table t on the rink for its players (layout), in the scene of the round, at tick 0, where no
+   * penguin stands on the centre spot: paddles back to their spawn points, puck served, every
+   * obstacle back and intact (a fresh w.obs, sized to the new count), the icebergs (vortices)
    * placed by `seed`, score as given.
    * Returns the paddles per team.
    */
-  private shape(score: [number, number], seed: number): number[] {
-    const w = this.world;
-    const { size, count } = layout(this.size);
+  private shape(t: Table, score: [number, number], seed: number): number[] {
+    const w = t.world;
+    const { size, count } = layout(w.paddles.length);
     const n = [0, 0];
-    const arena = this.scene();
-    Object.assign(w, createWorld(arena, size, count, seed), { paddles: w.paddles, score });
+    Object.assign(w, createWorld(this.scene(), size, count, seed), { paddles: w.paddles, score });
     // Off the spots the icebergs of the round cover.
     const obs = standing(w);
     w.paddles.forEach(p => {
       [p.tx, p.ty] = [p.x, p.y] = spawnPoint(p.team, n[p.team]++, size, obs);
     });
-    Object.assign(this.m, { arena, size, count, seed });
-    this.last = undefined;
+    t.last = undefined;
     return n;
   }
 
   /**
-   * Next round, in its scene, on the rink for the players joined right now (set until the next
-   * round), the icebergs (vortices) in a new place: paddles back to their spawn points, puck served,
-   * head start for the smaller team, then the readySec countdown (none at 0) before play.
+   * Next round, in its scene (see lay), then the readySec countdown (none at 0) before play.
    */
   private next(): void {
     this.m.round++;
-    const [a, b] = this.shape([0, 0], seed());
-    const { goals, headStart, readySec } = this.rules;
-    this.world.score[a < b ? 0 : 1] = Math.min(goals - 1, headStart * Math.abs(a - b));
-    this.timer = Math.round(readySec * TICK_HZ);
+    this.order = [];
+    this.lay();
+    this.timer = Math.round(this.rules.readySec * TICK_HZ);
     this.go(this.timer > 0 ? 'ready' : 'play');
+  }
+
+  /**
+   * The players dealt to tables anew (see deal), each on the rink for its players (set until the
+   * next round), the icebergs (vortices) in a new place: paddles back to their spawn points, puck
+   * served, head start for the smaller side. At round start, and on every arrival or departure
+   * during its countdown: nothing is played yet. The caller tells the clients.
+   */
+  private lay(): void {
+    this.seat(this.deal());
+    const { goals, headStart } = this.rules;
+    this.tables.forEach(t => {
+      const [a, b] = this.shape(t, [0, 0], seed());
+      t.world.score[a < b ? 0 : 1] = Math.min(goals - 1, headStart * Math.abs(a - b));
+    });
+  }
+
+  /**
+   * The players in groups of at most rules.table, as many groups as that takes but no more than
+   * the smaller team has players: both teams at every table. Each team shuffled, the bigger one
+   * dealt round the tables first, the smaller one going on from where it stopped, so the tables
+   * even out (3 + 3 → 2 + 1 and 1 + 2, 4 + 3 → 2 + 2 and 2 + 1). One group: everyone, unshuffled.
+   */
+  private deal(): Player[][] {
+    const all = this.players();
+    const byTeam = [0, 1].map(t => all.filter(p => p.info.team === t));
+    const k = this.split();
+    if (k < 2) {
+      return [all];
+    }
+    const groups: Player[][] = Array.from({ length: k }, () => []);
+    byTeam
+      .sort((a, b) => b.length - a.length)
+      .flatMap(shuffle)
+      .forEach((p, i) => groups[i % k].push(p));
+    return groups;
+  }
+
+  /** How many tables the players call for (see deal). */
+  private split(): number {
+    const n = this.teams();
+    return Math.max(1, Math.min(Math.ceil(this.size / this.rules.table), ...n));
+  }
+
+  /** During the countdown, deals again (see lay) when there are or will be several tables. */
+  private relay(): boolean {
+    const { phase } = this.m;
+    if (phase !== 'ready' || (this.tables.length < 2 && this.split() < 2)) {
+      return false;
+    }
+    this.lay();
+    this.go(phase);
+    return true;
   }
 
   /**
@@ -465,32 +669,55 @@ export class Room {
       phase,
       left: undefined,
       winner,
-      ranking:
-        winner === undefined
-          ? winner
-          : [...this.stats].sort(
-              (a, b) => b.points - a.points || b.goals - a.goals || b.hits - a.hits,
-            ),
+      ranking: winner === undefined ? winner : this.ranking(),
     });
-    this.broadcast(this.told());
+    this.tables.forEach((_, i) => this.cast(i, this.told(i)));
   }
 
   /**
-   * The match message as of now. In 'ready' it carries the ms left until play: a client counts
-   * down from when it gets the message, a joiner mid-countdown included, all of them late by
-   * their own latency only, like the 'play' message that ends it.
+   * The match message as of now, to the players of table i: its rink, and past one table its
+   * number and every table's score. In 'ready' it carries the ms left until play: a client
+   * counts down from when it gets the message, a joiner mid-countdown included, all of them late
+   * by their own latency only, like the 'play' message that ends it. A table done with the round
+   * while others play is told 'break', without a round winner yet.
    */
-  private told(): string {
-    if (this.m.phase === 'ready') {
-      this.m.left = Math.round((this.timer * 1000) / TICK_HZ);
+  private told(i: number): string {
+    const { m } = this;
+    const t = this.tables[i];
+    const { arena, size, count, seed } = t.world;
+    const out: Match = { ...m, arena, size, count, seed };
+    if (m.phase === 'ready') {
+      out.left = Math.round((this.timer * 1000) / TICK_HZ);
     }
-    return JSON.stringify(this.m);
+    const boards = this.boards();
+    if (boards) {
+      Object.assign(out, { table: i, boards });
+    }
+    const { done } = t;
+    if (done !== undefined && done >= 0) {
+      out.won = done as Team;
+    }
+    if (m.phase === 'play' && done !== undefined) {
+      out.phase = 'break';
+      out.ranking = this.ranking();
+    }
+    return JSON.stringify(out);
   }
 
-  /** Each joined peer gets the full roster with its own id. */
+  /** Everyone who played this match, best points first, then goals, then hits. */
+  private ranking(): Rank[] {
+    return [...this.stats].sort(
+      (a, b) => b.points - a.points || b.goals - a.goals || b.hits - a.hits,
+    );
+  }
+
+  /** Each joined peer gets the full roster with its own id, and past one table everyone's. */
   private roster(): void {
     const players = this.players();
-    const list = players.map(p => p.info).sort((a, b) => a.id - b.id);
+    const many = this.tables.length > 1;
+    const list = players
+      .map(p => (many ? { ...p.info, table: this.tables.indexOf(p.t) } : p.info))
+      .sort((a, b) => a.id - b.id);
     players.forEach(p =>
       p.conn.send(
         JSON.stringify({ t: 'roster', you: p.info.id, players: list } satisfies ServerText),

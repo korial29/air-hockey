@@ -220,10 +220,14 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         me = undefined;
       }
       reset(P, m.phase, m.arena, m.size, m.count, m.seed);
+      // A break plays the result of the receiver's own table, the end the match's.
       if ((m.phase == 'break' || m.phase == 'end') && match?.phase == 'play') {
-        sfx.play(players.get(you)?.team == 1 - (m.winner ?? 0) ? 'lose' : 'win');
+        const w = m.phase == 'end' ? m.winner : (m.won ?? m.winner);
+        sfx.play(players.get(you)?.team == 1 - (w ?? 0) ? 'lose' : 'win');
       }
       emit('match', (match = rest));
+    } else if (m?.t == 'boards' && match) {
+      emit('match', (match = { ...match, boards: m.boards }));
     } else if (m?.t == 'pong') {
       latency(P, performance.now() - m.n);
     } else if (m?.t == 'full') {
@@ -519,7 +523,15 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       veil('#000a');
     }
     c.setTransform(k, 0, 0, k, 0, 0);
-    hud([...players.values()], you, s ? s.score.join(' : ') : '', label, match ?? {}, L == WIDE);
+    // Past one table, the bands show the receiver's.
+    hud(
+      [...players.values()].filter(p => p.table == match?.table),
+      you,
+      s ? s.score.join(' : ') : '',
+      label,
+      match ?? {},
+      L == WIDE,
+    );
     if (phase == 'end' && !label) {
       // W × CH, scaled to the canvas height and centred: on WIDE, the bands still show the score,
       // the rink between them goes dark.
