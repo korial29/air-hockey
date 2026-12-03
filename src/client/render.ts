@@ -1,5 +1,5 @@
 // Canvas drawing in field units: the rink and its obstacles, HUD bands around the rink, and the
-// end-of-match stadium. The rink grows with the players (World.size): the world (obstacles, puck,
+// end-of-match stadium. The rink is World.size on each side: the world (obstacles, puck,
 // paddles) is drawn in world units, W · size × H · size, under a transform scaled by 1 / size,
 // while the rink picture, the snow, the veils and the HUD stay in base units.
 import { CREASE, GHOST, GOAL, H, PUCK_R, RESPAWN, TICK_HZ, W } from '../shared/constants';

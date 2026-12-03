@@ -10,7 +10,7 @@
 
 A multiplayer air hockey game for the browser, written in TypeScript with no game library and no runtime dependency. Players join with a name, get a colour of their own, and play in teams through three scenes, one per round: an ice rink with icebergs and sliding penguins, the sea with vortices and sharks, and an Arabian Nights desert with whirlwinds and genies. Every hit, bounce, goal and spell has its sound, synthesised in the browser.
 
-Up to 16 players. Past 4, each round turns into a tournament: the players are dealt to tables of at most 4, played side by side, and the team that wins the most tables wins the round. The rink fits its table's players, and the client compensates for network lag.
+Up to 16 players. Past 4, each round turns into a tournament: the players are dealt to tables of at most 4, played side by side, and the team that wins the most tables wins the round. Every table plays on the same big rink, and the client compensates for network lag.
 
 ![Air hockey on the ice: four players, icebergs, penguins, the puck hitting an iceberg](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-ice.png)
 
@@ -252,7 +252,7 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 
 - **Teams**: players are spread left and right as they join, each with a paddle in their half. Up to 16 players.
 - **Tables of 4**: past 4 players, every round deals the players again, each team shuffled, to as few tables of at most 4 as it takes, both teams at each (5 → 3 + 2, 6 → 3 + 3, 8 → 4 + 4, 9 → 3 + 3 + 3, 16 → four of 4). The tables play at the same time, each on its own rink; a table that has a winner waits for the others, their scores on screen. The team that won the most tables wins the round; on a tie, the one that scored the most goals at all tables; then the first to win a table. Three rounds, one per scene, all played, and one podium for everyone. A player who joins mid-round sits at the smallest table until the next deal; one whose table loses a whole side gives it to the other side.
-- **The rink grows with its table's players**, so everybody keeps the same room: ×1 up to 3 players, ×1.15 at 4 (and ×1.41 at 6, ×1.63 at 8, ×2 from 12 with a bigger `table`).
+- **One rink size for everyone**: ×2 on each side (`MAX_SIZE`), whatever the players at the table, so there is room to play. Until 1.1 it grew with the players, from ×1 up to 3 of them.
 - **The more players, the fewer obstacles**: 8 minus the players at the table, 4 at a full table of 4. The rink adapts while waiting, at round start and at every serve until someone touches the puck.
 - **Three scenes, one per round**: ice, sea, desert.
 - **Obstacles bounce the puck like pinball bumpers**, except those that grab it. Icebergs, vortices and whirlwinds stand in front of the goals, each on a random square of a grid there, every game and every round: one side's in the top half, the other's in the bottom half. They break after 3 hits and come back on another square. Penguins cross the width and are shot out on the first hit. Genies float at random along their lane and never go: a genie hit makes the puck vanish, served again in front of the shooter's opponents, and the genie stops to strike the shooter with lightning, a bolt between them, a countdown on the paddle: both stand still for 5 s, then the genie floats on. One victim at a time: a genie under its spell bounces the puck. Everything comes back after 10 s, with a ghost for the last 3 s.
@@ -272,7 +272,7 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 - [x] One goalie per crease: no wall of defenders in front of a goal
 - [x] Three scenes taking turns, each with its own play: ice (icebergs, sliding penguins), sea (vortices that swallow the puck, zig-zagging sharks that spit it out, wooden goals), Arabian Nights desert (whirlwinds that catch and fling the puck, wandering genies whose lightning paralyses the shooter, Moorish arches)
 - [x] Breakable obstacles with respawn and ghost
-- [x] Rink that grows with the number of players, fewer obstacles as it fills, none from 8 players
+- [x] One big rink for every table, fewer obstacles as it fills, none from 8 players
 - [x] Client-side prediction: your paddle and the puck react at once
 - [x] Lag compensation: the round trip is measured, the puck drawn where the host has it now, inputs sent on the pointer event
 - [x] Synthesised sound for every action, with a mute button, no audio files

@@ -172,28 +172,19 @@ describe('obstacles', () => {
 
 describe('layout', () => {
   it.each([
-    [0, 1, 7],
-    [1, 1, 7],
-    [2, 1, 6],
-    [3, 1, 5],
-    [4, Math.sqrt(4 / 3), 4],
-    [5, Math.sqrt(5 / 3), 3],
-    [6, Math.SQRT2, 2],
-    [7, Math.sqrt(7 / 3), 1],
-    [8, Math.sqrt(8 / 3), 0],
-    [9, Math.sqrt(3), 0],
-    [10, Math.sqrt(10 / 3), 0],
-    [12, 2, 0],
-    [16, 2, 0],
-  ])('%i players: size %f, %i obstacles', (players, size, count) => {
-    expect(layout(players)).toEqual({ size, count });
-  });
-
-  it('keeps the area per player from 3 to 12 players', () => {
-    for (let n = 3; n <= 12; n++) {
-      expect((layout(n).size ** 2 * W * H) / n).toBeCloseTo((W * H) / 3, 6);
-    }
-    expect(layout(MAX_PLAYERS).size).toBe(MAX_SIZE);
+    [0, 7],
+    [1, 7],
+    [2, 6],
+    [3, 5],
+    [4, 4],
+    [5, 3],
+    [6, 2],
+    [7, 1],
+    [8, 0],
+    [12, 0],
+    [16, 0],
+  ])('%i players: the largest rink, %i obstacles', (players, count) => {
+    expect(layout(players)).toEqual({ size: MAX_SIZE, count });
   });
 });
 

@@ -90,7 +90,7 @@ export interface ObstacleState {
 export interface World {
   arena: Arena;
   /**
-   * Rink size factor on each side, 1 to MAX_SIZE: the rink is W · size × H · size, the goals
+   * Rink size factor on each side, MAX_SIZE (an older host sent 1 to MAX_SIZE): the rink is W · size × H · size, the goals
    * GOAL · size, top speeds scale too. Puck and paddle radii do not. Set at round start.
    */
   size: number;
