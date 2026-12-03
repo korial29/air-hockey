@@ -10,7 +10,7 @@
 
 A multiplayer air hockey game for the browser, written in TypeScript with no game library and no runtime dependency. Players join with a name, get a colour of their own, and play in teams through three scenes, one per round: an ice rink with icebergs and sliding penguins, the sea with vortices and sharks, and an Arabian Nights desert with whirlwinds and genies. Every hit, bounce, goal and spell has its sound, synthesised in the browser.
 
-Up to 16 players, comfortable at 8: the rink grows with the players, clears its obstacles when it gets crowded, and the client compensates for network lag.
+Up to 16 players. Past 4, each round turns into a tournament: the players are dealt to tables of at most 4, played side by side, and the team that wins the most tables wins the round. The rink fits its table's players, and the client compensates for network lag.
 
 ![Air hockey on the ice: four players, icebergs, penguins, the puck hitting an iceberg](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-ice.png)
 
@@ -192,10 +192,10 @@ Mounts the game and joins. Returns `{ on, destroy }`.
 | --- | --- | --- |
 | `open` | — | Connected. |
 | `close` | — | Disconnected. |
-| `roster` | `{ you, players }` | A player joined or left. `players` are `{ id, name, color, team }`. |
+| `roster` | `{ you, players }` | A player joined or left, or the tables were dealt. `players` are `{ id, name, color, team, table? }`; `table` (from 0) only past one table. |
 | `score` | `[left, right]` | The score of the round changed. |
 | `goal` | `{ team, score }` | A goal was scored. |
-| `match` | `MatchState` | The phase changed: `wait`, `ready` (countdown), `play`, `break`, `end`. `break` and `end` carry the winner and the full ranking. |
+| `match` | `MatchState` | The phase changed: `wait`, `ready` (countdown), `play`, `break`, `end`. `break` and `end` carry the winner and the full ranking. Past one table: `table`, every table's score and winner in `boards` (also sent again on a goal at another table), the own table's winner in `won`; a table done before the others gets `break` with no `winner` yet. |
 
 ```ts
 game.on('match', m => {
@@ -217,7 +217,7 @@ Starts the WebSocket server and returns an async `stop()`. `rules` apply to ever
 
 ### `new Room(rules?)` — `air-hockey/room`
 
-One game. `start()` and `stop()` run its clock; `connect(conn)`, `receive(conn, data)` and `disconnect(conn)` feed it a peer and its frames, and it answers through `conn.send(data)`. `size` is the number of joined players.
+One match, all its tables. `start()` and `stop()` run its clock; `connect(conn)`, `receive(conn, data)` and `disconnect(conn)` feed it a peer and its frames, and it answers through `conn.send(data)`. `size` is the number of joined players.
 
 ---
 
@@ -233,12 +233,14 @@ Every field is optional; missing ones keep their default.
 | `hit` | `1` | Points for a hit, when the previous toucher was someone else. |
 | `goal` | `20` | Points for the scorer of a goal. |
 | `ownGoal` | `10` | Points taken from the last toucher of an own goal. |
-| `roundWin` | `10` | Points for each player of the team that wins a round. |
+| `roundWin` | `10` | Points for each player of the team that wins a round at their table. |
 | `matchWin` | `30` | Points for each player of the team that wins the match. |
 | `headStart` | `1` | Uneven teams: goals the smaller team starts each round with, per missing player. |
 | `readySec` | `3` | "3, 2, 1, PLAY!" countdown before each round (`0` turns it off). |
 | `breakSec` | `3` | Pause between rounds. |
 | `endSec` | `15` | Time the final podium stays on screen. |
+| `table` | `4` | Players per table: past it, each round deals the players to tables played in parallel. |
+| `players` | `16` | Players in a room: the next one is told it is full. |
 
 ```ts
 serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
@@ -249,8 +251,9 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 ## How a match plays
 
 - **Teams**: players are spread left and right as they join, each with a paddle in their half. Up to 16 players.
-- **The rink grows with the players**, so everybody keeps the same room: ×1 up to 3 players, ×1.15 at 4, ×1.41 at 6, ×1.63 at 8, ×2 from 12.
-- **The more players, the fewer obstacles**: 8 minus the number of players, from 7 for a player alone down to none from 8 players on, when the rink is busy enough. The rink adapts while waiting, at round start and at every serve until someone touches the puck.
+- **Tables of 4**: past 4 players, every round deals the players again, each team shuffled, to as few tables of at most 4 as it takes, both teams at each (5 → 3 + 2, 6 → 3 + 3, 8 → 4 + 4, 9 → 3 + 3 + 3, 16 → four of 4). The tables play at the same time, each on its own rink; a table that has a winner waits for the others, their scores on screen. The team that won the most tables wins the round; on a tie, the one that scored the most goals at all tables; then the first to win a table. Three rounds, one per scene, all played, and one podium for everyone. A player who joins mid-round sits at the smallest table until the next deal; one whose table loses a whole side gives it to the other side.
+- **The rink grows with its table's players**, so everybody keeps the same room: ×1 up to 3 players, ×1.15 at 4 (and ×1.41 at 6, ×1.63 at 8, ×2 from 12 with a bigger `table`).
+- **The more players, the fewer obstacles**: 8 minus the players at the table, 4 at a full table of 4. The rink adapts while waiting, at round start and at every serve until someone touches the puck.
 - **Three scenes, one per round**: ice, sea, desert.
 - **Obstacles bounce the puck like pinball bumpers**, except those that grab it. Icebergs, vortices and whirlwinds stand in front of the goals, each on a random square of a grid there, every game and every round: one side's in the top half, the other's in the bottom half. They break after 3 hits and come back on another square. Penguins cross the width and are shot out on the first hit. Genies float at random along their lane and never go: a genie hit makes the puck vanish, served again in front of the shooter's opponents, and the genie stops to strike the shooter with lightning, a bolt between them, a countdown on the paddle: both stand still for 5 s, then the genie floats on. One victim at a time: a genie under its spell bounces the puck. Everything comes back after 10 s, with a ghost for the last 3 s.
 - **Some obstacles grab the puck.** A whirlwind spins it round for about a second and flings it out in a random direction. A vortex sucks it under the water and lets it up, at rest, somewhere else on the rink. A shark, zig-zagging across the width, eats it and spits it out in a random direction; sharks are never shot out. A puck that comes up splashes and pops back to its size.
@@ -265,6 +268,7 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 - [x] Multiplayer over WebSocket, or between tabs of one browser with no server
 - [x] Unique colour per player, name above the paddle, team rosters
 - [x] Teams, 3-round matches (one scene each), individual points ranking, podium screen
+- [x] Tournaments: tables of 4 in parallel, one ranking
 - [x] One goalie per crease: no wall of defenders in front of a goal
 - [x] Three scenes taking turns, each with its own play: ice (icebergs, sliding penguins), sea (vortices that swallow the puck, zig-zagging sharks that spit it out, wooden goals), Arabian Nights desert (whirlwinds that catch and fling the puck, wandering genies whose lightning paralyses the shooter, Moorish arches)
 - [x] Breakable obstacles with respawn and ghost

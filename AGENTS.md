@@ -13,7 +13,7 @@ Read this file before any change. It records the rules agreed while building the
 | `src/shared/arena.ts` | Scenes and obstacles: `obstacles(arena, t, size, count, seed)`, `layout(players)`, `scene()`, `fixed()`, `swirl()`, `draw()` (seeded random) |
 | `src/shared/physics.ts` | Fixed-step physics, shared by the host and the client's prediction |
 | `src/shared/protocol.ts` | Wire format: JSON text frames, binary input and snapshot frames |
-| `src/shared/room.ts` | One game, transport-agnostic: roster, teams, rounds, points, rink size, scenes |
+| `src/shared/room.ts` | One match, transport-agnostic: roster, teams, tables, rounds, points, rink size, scenes |
 | `src/server/` | Node `ws` adapter (`air-hockey/server`) and its CLI |
 | `src/room/` | `Room` alone (`air-hockey/room`), for hosts with their own transport: never import `ws` from it |
 | `src/local/` | Same-browser multiplayer over BroadcastChannel (`air-hockey/local`) |
@@ -70,13 +70,14 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 
 | Topic | Rule |
 | --- | --- |
-| Teams | Players alternate left and right as they join; up to 16. Names are unique (`Bob 2`). |
+| Teams | Players alternate left and right as they join; up to `players` (16: a table of 4 costs the host ~2 % of a core and each player ~5 KB/s, so 16 was the user's cap, 48 measured under 4 % of a core). Names are unique (`Bob 2`). |
+| Tables | At most `table` (4) players per game, the user's call. Past it, each round (and every arrival or departure during its countdown) deals the players again, each team shuffled, to `min(ceil(players / 4), smaller team)` tables, the bigger team dealt round them first and the smaller one going on from there: 5 → 3 + 2, 6 → 3 + 3, 7 → 4 + 3, 9 → 3 + 3 + 3. Each table plays its own world, rink and obstacles fitted to its players, snapshots and goals to its players only; the others get its score (`boards`). A table done waits on 'break', no round winner yet. Round winner: most tables won, then most goals at all tables, then the first table won. A joiner mid-round sits at the smallest table still playing (it may go past 4 until the next deal); a table that loses a side goes to the other side. One table: nothing of this on the wire. |
 | Crease | A half-disc of radius 300 × size in front of each goal. Only the defender in it nearest the goal (lower id on a tie) stops the puck; the others are ghosts, drawn see-through, the puck goes through them. Computed from positions every sub-step (`solid()` in `physics.ts`). |
 | Match | 3 rounds to 5 goals, all played (one scene each; most rounds won takes the match, the last round's winner on a tie), a "3, 2, 1, PLAY!" countdown (3 s) before each round. |
-| Points | Hit +1 (only when the previous toucher was someone else, or after a serve), goal +20, own goal −10 (last toucher), round won +10 per player, match won +30 per player. |
+| Points | Hit +1 (only when the previous toucher was someone else, or after a serve), goal +20, own goal −10 (last toucher), round won at the player's table +10 per player, match won +30 per player. |
 | Uneven teams | The smaller team starts each round with 1 goal per missing player; an upset win multiplies its match bonus by bigger / smaller. |
-| Rink size | √(players / 3), from 1 (up to 3 players) to 2 (12 and more): ×1.63 at 8. Was √(players / 2): at 8 players everything was drawn at half size, unplayable; √(players / 4) then felt cramped (the user's calls). Host pages should give the game all the height they can (`fill`). Puck and paddle radii do not scale; speeds, goals and obstacles do. |
-| Obstacles | 8 − players, from 7 (1 player) down to none from 8 players on, too crowded for them (the user's calls; it used to grow with the players). In mirrored pairs plus a centre mover when odd (1: the centre one alone). |
+| Rink size | √(players at the table / 3), from 1 (up to 3 players) to 2 (12 and more): ×1.63 at 8. Was √(players / 2): at 8 players everything was drawn at half size, unplayable; √(players / 4) then felt cramped (the user's calls). Host pages should give the game all the height they can (`fill`). Puck and paddle radii do not scale; speeds, goals and obstacles do. |
+| Obstacles | 8 − players at the table, from 7 (1 player) down to none from 8 players on, too crowded for them (the user's calls; it used to grow with the players). In mirrored pairs plus a centre mover when odd (1: the centre one alone). |
 | When the rink changes | While waiting, at round start, and at every serve until someone touches the puck. Never while the puck is in play. |
 | Scenes | One per round, in turn, each with its own play: ice (icebergs, sliding penguins), sea (vortices, zig-zag sharks), desert (whirlwinds, wandering genies). `classic` is an empty rink. |
 | Vortices | Suck the puck under for 0.6 to 1.4 s (a random draw), then let it up at rest on a random spot clear of paddles and obstacles, at least 300 units from the goal lines, mirrored for a vortex right of the centre line. The client draws a splash there and pops the puck back to its size (`RISE`, 700 ms). |

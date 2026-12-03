@@ -373,6 +373,72 @@ describe('airHockey', () => {
     expect(document.body.childElementCount).toBe(0);
   });
 
+  it('past one table: shows its own players and number, waits for the others with their scores', () => {
+    const texts = fakeContext();
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    const match = vi.fn();
+    game.on('match', match);
+    const send = (m: object) => socket.onmessage!({ data: JSON.stringify(m) });
+    const draw = () => {
+      texts.length = 0;
+      frame(0);
+      return texts;
+    };
+    socket.onopen!();
+    const players = [
+      { id: 0, name: 'Ana', color: '#f00', team: 0, table: 1 },
+      { id: 1, name: 'Bob', color: '#0f0', team: 1, table: 1 },
+      { id: 2, name: 'Cyd', color: '#00f', team: 0, table: 0 },
+      { id: 3, name: 'Dan', color: '#ff0', team: 1, table: 0 },
+    ];
+    send({ t: 'roster', you: 0, players });
+    const boards = [{ score: [1, 0] }, { score: [0, 0] }];
+    send({
+      t: 'match',
+      phase: 'play',
+      round: 1,
+      rounds: 3,
+      goals: 3,
+      wins: [0, 0],
+      table: 1,
+      boards,
+    });
+    expect(draw()).toEqual(
+      expect.arrayContaining(['Round 1/3 · 0–0 · first to 3 · table 2/2', 'Ana', 'Bob']),
+    );
+    // The other table's players are not in the bands.
+    expect(texts).not.toContain('Cyd');
+
+    // A goal at the other table: the boards follow, no new round state.
+    send({ t: 'boards', boards: [{ score: [2, 0] }, { score: [0, 0] }] });
+    expect(match).toHaveBeenLastCalledWith(
+      expect.objectContaining({ phase: 'play', boards: [{ score: [2, 0] }, { score: [0, 0] }] }),
+    );
+
+    // This table won by Right: the others still play.
+    const left = [{ score: [2, 1] }, { score: [0, 3], winner: 1 }];
+    send({ t: 'match', phase: 'break', round: 1, wins: [0, 0], table: 1, won: 1, boards: left });
+    expect(draw()).toEqual(
+      expect.arrayContaining(['Right wins table 2', 'Waiting for table 1 2:1']),
+    );
+    // Then the round.
+    send({
+      t: 'match',
+      phase: 'break',
+      round: 1,
+      wins: [1, 0],
+      winner: 0,
+      table: 1,
+      won: 1,
+      boards,
+    });
+    expect(draw()).toEqual(expect.arrayContaining(['Left wins round 1', 'Left 1 – 0 Right']));
+    game.destroy();
+  });
+
   it('counts down 3, 2, 1 over the rink centre, then PLAY! for 600 ms; nothing in other phases', () => {
     const texts = fakeContext();
     let frame: FrameRequestCallback = () => {};

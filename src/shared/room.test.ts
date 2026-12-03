@@ -19,6 +19,8 @@ const physics = vi.hoisted(() => ({
   breaks: [] as number[],
   steps: 0,
   skates: 0,
+  /** When set, hit and goal go to the table of this paddle id only. */
+  at: undefined as number | undefined,
   tick0: 0,
   arenas: [] as string[],
   rinks: [] as [number, number][],
@@ -62,6 +64,10 @@ vi.mock('./physics', () => ({
   step: (w: World): Team | -1 => {
     physics.steps++;
     w.tick++;
+    if (physics.at !== undefined && !w.paddles.some(p => p.id === physics.at)) {
+      w.hit = -1;
+      return -1;
+    }
     physics.breaks.forEach(i => {
       const o = w.obs[i];
       o.angle = 1.5;
@@ -478,9 +484,11 @@ describe('Room', () => {
 
 describe('Room tournament', () => {
   // A round is 2 goals after a countdown of 12 ticks, a break 6 ticks, the final ranking 12 ticks.
+  // One table whatever the players: the tables have their own tests (Room tables).
   const READY = 12;
   const BREAK = 6;
   const RULES = {
+    table: 16,
     goals: 2,
     readySec: READY / TICK_HZ,
     breakSec: BREAK / TICK_HZ,
@@ -1240,5 +1248,255 @@ describe('Room tournament', () => {
     touch(1, 1); // B: 1 goal, 2 hits, later
     goal(0); // untouched since the serve: ends the round, nobody credited
     expect(lastMatch(conns[0]).ranking!.map(r => r.name)).toEqual(['B', 'A', 'C']);
+  });
+});
+
+describe('Room tables', () => {
+  const READY = 12;
+  const BREAK = 6;
+  const RULES = {
+    goals: 2,
+    readySec: READY / TICK_HZ,
+    breakSec: BREAK / TICK_HZ,
+    endSec: 12 / TICK_HZ,
+  };
+  let room: Room;
+
+  beforeEach(() => {
+    Object.assign(physics, {
+      goal: -1,
+      hit: -1,
+      breaks: [],
+      at: undefined,
+      tick0: 0,
+      rinks: [],
+      seeds: [],
+    });
+    vi.restoreAllMocks();
+    room = new Room(RULES);
+  });
+
+  afterEach(() => {
+    physics.at = undefined;
+  });
+
+  const ticks = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      room.tick();
+    }
+  };
+  const matches = (c: FakeConn) =>
+    texts(c).filter(m => m.t === 'match') as Extract<ServerText, { t: 'match' }>[];
+  const lastMatch = (c: FakeConn) => matches(c).at(-1)!;
+  const players = (n: number) => Array.from({ length: n }, (_, i) => join(room, `P${i}`));
+  /** The tables as the roster tells them: per table, the teams of its players. */
+  const tables = (c: FakeConn) => {
+    const out: Team[][] = [];
+    lastRoster(c).players.forEach(p => (out[p.table ?? 0] ??= []).push(p.team));
+    return out;
+  };
+  /** Team `team` scores at the table of paddle `id`, touched by it first. */
+  const score = (id: number, team: Team) => {
+    physics.at = id;
+    Object.assign(physics, { hit: id });
+    room.tick();
+    Object.assign(physics, { goal: team });
+    room.tick();
+    physics.at = undefined;
+  };
+  /** The id of a player of team `team` at table `i`. */
+  const seat = (c: FakeConn, i: number, team: Team) =>
+    lastRoster(c).players.find(p => (p.table ?? 0) === i && p.team === team)!.id;
+
+  it('keeps one table up to rules.table players, nothing more on the wire', () => {
+    const conns = players(4);
+    ticks(READY);
+    expect(lastMatch(conns[0])).toMatchObject({ phase: 'play', size: Math.sqrt(4 / 3), count: 4 });
+    expect(lastMatch(conns[0]).table).toBeUndefined();
+    expect(lastMatch(conns[0]).boards).toBeUndefined();
+    expect(lastRoster(conns[0]).players.every(p => p.table === undefined)).toBe(true);
+  });
+
+  it.each([
+    [5, [3, 2]],
+    [6, [3, 3]],
+    [7, [4, 3]],
+    [8, [4, 4]],
+    [9, [3, 3, 3]],
+    [12, [4, 4, 4]],
+    [16, [4, 4, 4, 4]],
+  ])('deals %i players to tables of %j, both teams at each', (n, sizes) => {
+    // Dealt again on every arrival during the countdown.
+    const again = players(n);
+    const t = tables(again[0]);
+    expect(t.map(x => x.length)).toEqual(sizes);
+    t.forEach(x => expect(new Set(x).size).toBe(2));
+    // Each table on the rink of its own players, its index and every board in its match message.
+    again.forEach(c => {
+      const m = lastMatch(c);
+      const i = me(c).table!;
+      expect(m).toMatchObject({
+        phase: 'ready',
+        table: i,
+        size: Math.sqrt(Math.max(3, sizes[i]) / 3),
+      });
+      expect(m.boards).toHaveLength(sizes.length);
+    });
+  });
+
+  it('sends each table its own snapshots and goals, the boards to the others', () => {
+    const conns = players(8);
+    ticks(READY);
+    const at = (i: number) => conns.filter(c => me(c).table === i);
+    const [a, b] = [at(0), at(1)];
+    expect(a).toHaveLength(4);
+    ticks(SNAP_EVERY);
+    const ids = (c: FakeConn) =>
+      decodeSnapshot(binaries(c).at(-1)!)!
+        .paddles.map(p => p.id)
+        .sort();
+    expect(ids(a[0])).toEqual(
+      lastRoster(a[0])
+        .players.filter(p => p.table === 0)
+        .map(p => p.id)
+        .sort(),
+    );
+    expect(ids(b[0])).not.toEqual(ids(a[0]));
+
+    score(seat(a[0], 0, 0), 0);
+    expect(texts(a[0]).at(-1)).toEqual({ t: 'goal', team: 0, score: [1, 0] });
+    expect(texts(b[0]).at(-1)).toEqual({
+      t: 'boards',
+      boards: [{ score: [1, 0] }, { score: [0, 0] }],
+    });
+    // The touch and the goal went to the paddle of table 0 only.
+    expect(texts(b[0]).some(m => m.t === 'goal')).toBe(false);
+  });
+
+  it('ends the round when every table is won, by the team that won the most tables', () => {
+    const conns = players(12);
+    ticks(READY);
+    const c = conns[0];
+    const at = (i: number) => conns.find(x => me(x).table === i)!;
+    // Table 0 won by Left: its players wait on 'break' with no round winner, the others play on.
+    score(seat(c, 0, 0), 0);
+    score(seat(c, 0, 0), 0);
+    expect(lastMatch(at(0))).toMatchObject({ phase: 'break', won: 0 });
+    expect(lastMatch(at(0)).winner).toBeUndefined();
+    expect(lastMatch(at(1)).phase).toBe('play');
+    expect(texts(at(1)).at(-1)).toMatchObject({ t: 'boards', boards: [{ winner: 0 }, {}, {}] });
+    // Its winners got the round's points: 10 each, the scorer 2 hits (each after a serve) and 2 goals on top.
+    const points = Object.fromEntries(lastMatch(at(0)).ranking!.map(r => [r.id, r.points]));
+    const scorer = seat(c, 0, 0);
+    lastRoster(c).players.forEach(p =>
+      expect(points[p.id]).toBe(
+        p.id === scorer ? 10 + 2 + 40 : p.table === 0 && p.team === 0 ? 10 : 0,
+      ),
+    );
+
+    score(seat(c, 1, 1), 1);
+    score(seat(c, 1, 1), 1);
+    expect(lastMatch(at(1))).toMatchObject({ phase: 'break', won: 1 });
+    score(seat(c, 2, 0), 0);
+    score(seat(c, 2, 0), 0);
+    // Two tables to one: Left wins round 1, everyone told at once, each with its table's result.
+    conns.forEach(x =>
+      expect(lastMatch(x)).toMatchObject({ phase: 'break', round: 1, winner: 0, wins: [1, 0] }),
+    );
+    expect(lastMatch(at(1)).won).toBe(1);
+
+    // Round 2 deals the tables again, on the next scene.
+    ticks(BREAK);
+    expect(lastMatch(c)).toMatchObject({ phase: 'ready', round: 2, arena: 'sea' });
+    expect(tables(c).map(x => x.length)).toEqual([4, 4, 4]);
+  });
+
+  it('breaks a tie in tables won by the goals at every table, then by the first table won', () => {
+    room = new Room({ ...RULES, goals: 3 });
+    const conns = players(8);
+    ticks(READY);
+    const c = conns[0];
+    // Right wins table 1 3-2, Left wins table 0 3-0: Left scored more.
+    score(seat(c, 1, 0), 0);
+    score(seat(c, 1, 0), 0);
+    [0, 1, 2].forEach(() => score(seat(c, 1, 1), 1));
+    [0, 1, 2].forEach(() => score(seat(c, 0, 0), 0));
+    expect(lastMatch(c)).toMatchObject({ phase: 'break', winner: 0 });
+
+    // Round 2: 3-0 and 0-3, even goals: the first table won decides.
+    ticks(BREAK + READY);
+    [0, 1, 2].forEach(() => score(seat(c, 1, 1), 1));
+    [0, 1, 2].forEach(() => score(seat(c, 0, 0), 0));
+    expect(lastMatch(c)).toMatchObject({ phase: 'break', winner: 1, wins: [1, 1] });
+  });
+
+  it('gives a table to the side left alone when the other side empties mid-round', () => {
+    const conns = players(8);
+    ticks(READY);
+    const c = conns[0];
+    const right = conns.filter(x => me(x).table === 1 && me(x).team === 1);
+    const left = conns.find(x => me(x).table === 1 && me(x).team === 0)!;
+    right.forEach(x => room.disconnect(x));
+    expect(lastMatch(left)).toMatchObject({ phase: 'break', won: 0 });
+    // Table 0 still plays: the round ends when it is won.
+    expect(lastMatch(conns.find(x => me(x).table === 0)!).phase).toBe('play');
+    score(seat(c, 0, 1), 1);
+    score(seat(c, 0, 1), 1);
+    // One table each, Right scored 2 to 0.
+    expect(lastMatch(left)).toMatchObject({ phase: 'break', winner: 1 });
+  });
+
+  it('seats a newcomer mid-round at the smallest table, then deals everyone again', () => {
+    const conns = players(6);
+    ticks(READY);
+    const n = join(room, 'N');
+    const i = me(n).table!;
+    expect(lastRoster(conns[0]).players.filter(p => p.table === i)).toHaveLength(4);
+    expect(lastMatch(n)).toMatchObject({ phase: 'play', table: i, boards: [{}, {}] });
+    ticks(SNAP_EVERY);
+    expect(decodeSnapshot(binaries(n).at(-1)!)!.paddles).toHaveLength(4);
+  });
+
+  it('plays 3 rounds on the 3 scenes and ranks everyone of every table together', () => {
+    room = new Room({ ...RULES, goals: 1 });
+    const conns = players(8);
+    const c = conns[0];
+    const arenas: string[] = [];
+    for (let r = 0; r < 3; r++) {
+      ticks(READY);
+      arenas.push(lastMatch(c).arena);
+      score(seat(c, 0, 0), 0);
+      score(seat(c, 1, 0), 0);
+      if (r < 2) {
+        ticks(BREAK);
+      }
+    }
+    expect(arenas).toEqual(['ice', 'sea', 'desert']);
+    const end = lastMatch(c);
+    expect(end).toMatchObject({ phase: 'end', winner: 0, wins: [3, 0] });
+    expect(end.ranking).toHaveLength(8);
+    // Left: 3 table wins (10 each) and the match (30); 2 scorers got 20 per goal on top.
+    expect(end.ranking!.filter(r => r.team === 0).every(r => r.points >= 60)).toBe(true);
+    expect(end.ranking!.filter(r => r.team === 1).every(r => r.points === 0)).toBe(true);
+  });
+
+  it('answers full past rules.players', () => {
+    room = new Room({ ...RULES, players: 12 });
+    players(12);
+    const late = join(room, 'late');
+    expect(texts(late)).toEqual([{ t: 'full' }]);
+    expect(room.size).toBe(12);
+  });
+
+  it('seats everyone back at one table when a team empties', () => {
+    const conns = players(8);
+    ticks(READY);
+    conns.filter(x => me(x).team === 1).forEach(x => room.disconnect(x));
+    const c = conns[0];
+    expect(lastMatch(c)).toMatchObject({ phase: 'wait', size: Math.sqrt(4 / 3) });
+    expect(lastMatch(c).table).toBeUndefined();
+    ticks(SNAP_EVERY);
+    expect(decodeSnapshot(binaries(c).at(-1)!)!.paddles).toHaveLength(4);
+    expect(lastRoster(c).players.every(p => p.table === undefined)).toBe(true);
   });
 });
