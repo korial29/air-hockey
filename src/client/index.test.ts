@@ -7,7 +7,7 @@ import type { Obstacle, Rank, SocketLike, Team } from '../shared/types';
 import { airHockey } from './index';
 import type * as Predict from './predict';
 import type * as Sound from './sound';
-import { CREASE, PADDLE_R, PUCK_R, STUN } from '../shared/constants';
+import { CREASE, PADDLE_R, PUCK_R, STUN, W } from '../shared/constants';
 import { MIN_PADDLE_PX, MIN_PUCK_PX, TOP } from './util';
 
 vi.mock('../shared/physics', async importOriginal => ({
@@ -239,8 +239,8 @@ describe('airHockey', () => {
     socket.onopen!();
     const inputs = () => socket.sent.filter(d => typeof d != 'string') as ArrayBuffer[];
     const canvas = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
-    // 800 × 600 CSS px for 2000 × 1500 field units: 0.4 px per unit, the rink TOP × 0.4 px down.
-    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect;
+    // 1000 × 600 CSS px for 2500 × 1500 field units: 0.4 px per unit, the rink TOP × 0.4 px down.
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
     const move = (x: number) =>
       canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: 180 }));
 
@@ -381,9 +381,9 @@ describe('airHockey', () => {
       ranking: Array.from({ length: 16 }, (_, i) => rank(i + 1, (i % 2) as 0 | 1, i)),
     });
     expect(draw()).toEqual(
-      expect.arrayContaining(['1. p1', '5. p5', '+11 more', 'p16', '15 goals', 'p14']),
+      expect.arrayContaining(['1. p1', '4. p4', '+12 more', 'p16', '15 goals', 'p14']),
     );
-    expect(texts).not.toContain('6. p6');
+    expect(texts).not.toContain('5. p5');
     expect(texts.styles).toContain('#cd7f32');
 
     expect(match).toHaveBeenCalledTimes(6);
@@ -554,7 +554,7 @@ describe('airHockey', () => {
     const game = airHockey(document.body, { name: 'Ana', socket });
     socket.onopen!();
     const canvas = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
-    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
     const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
     socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
     const send = (phase: string) =>
@@ -584,7 +584,8 @@ describe('airHockey', () => {
     canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 100, clientY: 180 }));
     const moved = name(100);
     expect(decodeInput(socket.sent.at(-1) as ArrayBuffer)).toEqual({ x: 250, y: 250 });
-    expect(moved).toBeCloseTo(still - 200 * 0.15);
+    // The default 300 px canvas: 300 / W px per field unit.
+    expect(moved).toBeCloseTo(still - (200 * 300) / W);
     // Play: the host had it half-way; the pointer, still, remains the target.
     send('play');
     snap(350);
@@ -694,7 +695,7 @@ describe('airHockey', () => {
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
     const canvas = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
-    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 }) as DOMRect;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
     // 1200 px wide: paddles stay above their minimum drawn size even at size 2.
     canvas.width = 1200;
     const draw = () => {
@@ -750,10 +751,11 @@ describe('airHockey', () => {
     );
     expect(texts.styles).toContain('#e6f2f9');
     const [above, name] = label();
-    // 1200 px canvas: 0.6 px per unit, the paddle at (TOP + 450) · 0.6 px, the name above it
-    // (font 35 units: 21 px).
-    expect(above).toBeCloseTo((TOP + 450 - PADDLE_R - 17.5) * 0.6);
-    expect(name).toBeCloseTo(21);
+    // 1200 px canvas: 1200 / W px per unit, the paddle at (TOP + 450) · k px, the name above it
+    // (font 35 units).
+    const k = 1200 / W;
+    expect(above).toBeCloseTo((TOP + 450 - PADDLE_R - 17.5) * k);
+    expect(name).toBeCloseTo(35 * k);
     expect(draw().styles).not.toContain('#e6f2f9');
 
     // Size 2, 5 obstacles, icebergs placed by seed 99: requested as such, the rink is painted
@@ -773,7 +775,7 @@ describe('airHockey', () => {
     expect(texts.styles).toContain('#e6f2f9');
     // The name keeps its size on screen, the paddle shrinks to half.
     expect(label()[1]).toBeCloseTo(name);
-    expect(label()[0]).toBeCloseTo((TOP + 450 - PADDLE_R / 2 - 17.5) * 0.6);
+    expect(label()[0]).toBeCloseTo((TOP + 450 - PADDLE_R / 2 - 17.5) * k);
     expect(texts.styles).toContain('#f00');
     expect(draw().styles).not.toContain('#e6f2f9');
 
@@ -841,23 +843,24 @@ describe('airHockey', () => {
 
     match(2);
     snap(2);
-    // 8 players on a phone: 343 CSS px for 4000 world units, the puck would be 2.4 px wide.
+    // A phone: 343 CSS px for 2 · W world units, the puck would be under 2 px wide.
     const [puck, paddle, y] = radii(343);
     expect(puck).toBeCloseTo(MIN_PUCK_PX);
     expect(paddle).toBeCloseTo(MIN_PADDLE_PX);
     // The name clears the drawn paddle: its font is 12 px, half of it above the paddle.
-    expect(y).toBeCloseTo(((TOP + 450) * 343) / 2000 - MIN_PADDLE_PX - 6);
+    expect(y).toBeCloseTo(((TOP + 450) * 343) / W - MIN_PADDLE_PX - 6);
     // Same CSS size on a 3x screen.
     radii(343, 3).forEach((v, i) => expect(v).toBeCloseTo([puck, paddle, y][i], 1));
-    // A wide canvas draws the true radii: 1440 px for 4000 units.
+    // A wide canvas draws the true radii: 1440 px for 2 · W units.
     const [p2, d2] = radii(1440);
-    expect(p2).toBeCloseTo((PUCK_R * 1440) / 4000);
-    expect(d2).toBeCloseTo((PADDLE_R * 1440) / 4000);
-    // Size 1 on the phone: the paddle is 12.9 px, its true size; the puck 4.8 px, raised.
+    expect(p2).toBeCloseTo((PUCK_R * 1440) / (2 * W));
+    expect(d2).toBeCloseTo((PADDLE_R * 1440) / (2 * W));
+    // Size 1 on a wider phone: the paddle at its true size; the puck raised.
     match(1);
     snap(1);
-    expect(radii(343).slice(0, 2)).toEqual(
-      [MIN_PUCK_PX, (PADDLE_R * 343) / 2000].map(v => expect.closeTo(v)),
+    expect((PADDLE_R * 400) / W).toBeGreaterThan(MIN_PADDLE_PX);
+    expect(radii(400).slice(0, 2)).toEqual(
+      [MIN_PUCK_PX, (PADDLE_R * 400) / W].map(v => expect.closeTo(v)),
     );
     game.destroy();
   });
@@ -963,11 +966,11 @@ describe('airHockey', () => {
     expect(root.querySelector('style')!.textContent).toContain(':host{display:flex;');
     const box = root.querySelector('div')!;
     const canvas = root.querySelector('canvas')!;
-    // A laptop's retro page: height-bound, the score bands go on the sides.
-    Object.defineProperties(wrap, { clientWidth: { value: 1360 }, clientHeight: { value: 600 } });
+    // A wide page: height-bound, the score bands go on the sides.
+    Object.defineProperties(wrap, { clientWidth: { value: 1600 }, clientHeight: { value: 600 } });
     resized();
-    expect(box.style.width).toBe((2430 * 600) / 1125 + 'px');
-    expect(canvas.style.aspectRatio.replace(/ /g, '')).toBe('2430/1125');
+    expect(box.style.width).toBe((2930 * 600) / 1125 + 'px');
+    expect(canvas.style.aspectRatio.replace(/ /g, '')).toBe('2930/1125');
     expect(root.querySelector('nav')!.style.bottom).toBe('2%');
     game.destroy();
     // Without fill, the page sets the width: nothing is forced.
@@ -994,15 +997,15 @@ describe('airHockey', () => {
     const root = document.body.firstElementChild!.shadowRoot!;
     // The style gives the canvas that aspect on a landscape screen at most 500 px high.
     expect(root.querySelector('style')!.textContent).toContain(
-      '@media (orientation:landscape) and (max-height:500px){canvas{aspect-ratio:2430/1125}',
+      '@media (orientation:landscape) and (max-height:500px){canvas{aspect-ratio:2930/1125}',
     );
     const canvas = root.querySelector('canvas')!;
     Object.defineProperties(canvas, {
       clientWidth: { value: 844 },
-      clientHeight: { value: 390 },
+      clientHeight: { value: 324 },
     });
     resized();
-    expect([canvas.width, canvas.height]).toEqual([844, 390]);
+    expect([canvas.width, canvas.height]).toEqual([844, 324]);
 
     socket.onopen!();
     const players = [
@@ -1039,9 +1042,9 @@ describe('airHockey', () => {
     expect(texts.ys.get('Ana')).toBeLessThan(450);
 
     // The pointer maps through the WIDE frame.
-    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 844, height: 390 }) as DOMRect;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 844, height: 324 }) as DOMRect;
     canvas.dispatchEvent(
-      new MouseEvent('pointermove', { clientX: ((215 + 500) * 844) / 2430, clientY: 195 }),
+      new MouseEvent('pointermove', { clientX: ((215 + 500) * 844) / 2930, clientY: 162 }),
     );
     frame(0);
     const { x, y } = decodeInput(socket.sent.at(-1) as ArrayBuffer)!;
@@ -1073,9 +1076,9 @@ describe('airHockey', () => {
       return decodeInput(socket.sent.filter(d => typeof d != 'string').at(-1) as ArrayBuffer);
     };
     // The same spot of the drawn canvas, in the page and letterboxed in full screen.
-    const page = input({ left: 16, top: 60, width: 800, height: 600 } as DOMRect, 0.25, 0.5);
-    expect(page).toEqual({ x: 1000, y: ((750 - TOP) * 2000) / 1000 });
-    const full = input({ left: 240, top: 0, width: 1440, height: 1080 } as DOMRect, 0.25, 0.5);
+    const page = input({ left: 16, top: 60, width: 1000, height: 600 } as DOMRect, 0.25, 0.5);
+    expect(page).toEqual({ x: W / 2, y: (750 - TOP) * 2 });
+    const full = input({ left: 60, top: 0, width: 1800, height: 1080 } as DOMRect, 0.25, 0.5);
     expect(full).toEqual(page);
     game.destroy();
   });
