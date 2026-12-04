@@ -455,6 +455,17 @@ export class Room {
   }
 
   /**
+   * The bot that gives its seat to a player: from the bigger team, so the player joins the side
+   * that lost it and the teams stay even; the last one summoned on a tie.
+   */
+  private unseat(players: Player[]): Conn | undefined {
+    const n = this.teams();
+    const bots = players.filter(p => this.bots.has(p.conn));
+    const side = bots.filter(p => p.info.team === (n[1] > n[0] ? 1 : 0));
+    return (side.length ? side : bots).at(-1)?.conn;
+  }
+
+  /**
    * Each bot plays its table's puck, unless a teammate is nearer to it: then it guards the goal,
    * between the puck and the goal mouth. Playing it: from behind it, it pushes it at the far goal;
    * otherwise it goes round the puck to get behind it. A little off target each time, so it can be
@@ -483,10 +494,18 @@ export class Room {
   }
 
   private join(conn: Conn, name: unknown): void {
-    const players = this.players();
+    let players = this.players();
     if (players.length >= this.rules.players) {
-      conn.send(JSON.stringify({ t: 'full' } satisfies ServerText));
-      return;
+      // Full of bots, not of people: a player takes a bot's seat. Only a full room of players
+      // turns one away.
+      const bot = this.bots.has(conn) ? undefined : this.unseat(players);
+      if (!bot) {
+        conn.send(JSON.stringify({ t: 'full' } satisfies ServerText));
+        return;
+      }
+      this.bots.delete(bot);
+      this.disconnect(bot);
+      players = this.players();
     }
     // Smallest free id. It doubles as the colour slot: both are freed on leave.
     let id = 0;
