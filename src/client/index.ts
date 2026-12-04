@@ -193,14 +193,18 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     const m = parseText<ServerText>(data);
     if (m?.t == 'roster') {
       you = m.you;
-      if (m.players.length > players.size && players.size) {
-        sfx.play('join');
+      if (players.size) {
+        const d = m.players.length - players.size;
+        sfx.play(d > 0 ? 'join' : d < 0 ? 'leave' : '');
       }
       players = new Map(m.players.map(p => [p.id, p]));
       emit('roster', { you, players: m.players });
     } else if (m?.t == 'goal') {
       goalAt = performance.now();
-      sfx.play(players.get(you)?.team == 1 - m.team ? 'conceded' : 'goal');
+      const against = players.get(you)?.team == 1 - m.team;
+      sfx.play(against ? 'conceded' : 'goal');
+      // The crowd: louder on the goal that wins the table.
+      sfx.play(against ? 'groan' : 'cheer', m.score[m.team] >= (match?.goals ?? 1e9) ? 1 : 0.6);
       emit('goal', { team: m.team, score: m.score });
     } else if (m?.t == 'match') {
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -220,10 +224,21 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         me = undefined;
       }
       reset(P, m.phase, m.arena, m.size, m.count, m.seed);
-      // A break plays the result of the receiver's own table, the end the match's.
-      if ((m.phase == 'break' || m.phase == 'end') && match?.phase == 'play') {
-        const w = m.phase == 'end' ? m.winner : (m.won ?? m.winner);
-        sfx.play(players.get(you)?.team == 1 - (w ?? 0) ? 'lose' : 'win');
+      sfx.scene(m.arena);
+      const lost = (w?: number) => players.get(you)?.team == 1 - (w ?? 0);
+      const was = match?.phase;
+      if (m.phase == 'break' && was == 'play' && m.winner == null && m.won != null) {
+        // The own table is over, others still play: its result, then the wait.
+        sfx.play(lost(m.won) ? 'untable' : 'table');
+      } else if (
+        (m.phase == 'break' || m.phase == 'end') &&
+        (was == 'play' || (was == 'break' && match?.winner == null && m.winner != null))
+      ) {
+        // The round's result (the match's at the end), straight from play or after the wait.
+        sfx.play(lost(m.winner) ? 'lose' : 'win');
+      }
+      if (m.phase == 'end' && was != 'end') {
+        sfx.play('podium');
       }
       emit('match', (match = rest));
     } else if (m?.t == 'boards' && match) {
@@ -246,6 +261,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   mute.addEventListener('click', () => ((sfx.muted = !sfx.muted), syncMute()), ac);
   /** Sound state: countdown second last beeped, obstacles under a spell. */
   let beeped = 0;
+  let whooshed = false;
   const casting: boolean[] = [];
   const onPointer = (e: PointerEvent) => {
     const team = players.get(you)?.team;
@@ -424,6 +440,12 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         const t = Math.min(1, q * 1.6) - 1;
         pr *= Math.max(0, 1 + 2.7 * t ** 3 + 1.7 * t ** 2);
       }
+      // Past most of the top speed, a whoosh, once per burst.
+      const fast = Math.hypot(vx, vy) > 1700 * size;
+      if (fast && !whooshed) {
+        sfx.play('whoosh');
+      }
+      whooshed = fast;
       // Top speeds scale with the rink: so does the speed that leaves a trail.
       streak(
         trail,
