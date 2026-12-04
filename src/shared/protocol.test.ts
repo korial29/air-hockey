@@ -57,22 +57,22 @@ describe('input frames', () => {
 });
 
 describe('the widest rink', () => {
-  it('fits the u16 fixed point: SCALE 16, up to 4095 units', () => {
-    expect(SCALE).toBe(16);
-    expect(Math.floor(MAX)).toBe(4095);
+  it('fits the u16 fixed point: SCALE 8, up to 8191 units', () => {
+    expect(SCALE).toBe(8);
+    expect(Math.floor(MAX)).toBe(8191);
     // A puck all the way into the right goal of the widest rink still fits.
     expect(MAX).toBeGreaterThan(W * MAX_SIZE + PUCK_R);
     // And so do the scaled top speeds, in whole units per second.
     expect(Math.max(PUCK_MAX_SPEED, PADDLE_MAX_SPEED) * MAX_SIZE).toBeLessThan(32767);
   });
 
-  it('round-trips inputs and snapshots within 1 / SCALE up to 4095 units', () => {
+  it('round-trips inputs and snapshots within 1 / SCALE up to 8191 units', () => {
     const X = W * MAX_SIZE;
     const Y = H * MAX_SIZE;
     for (const [x, y] of [
       [X, Y],
       [X + PUCK_R, Y / 2],
-      [4095, 4095],
+      [8191, 8191],
       [MAX, 1234.5678],
       [X / 2 + 0.03, 0.01],
     ]) {

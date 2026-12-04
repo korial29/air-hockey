@@ -93,6 +93,12 @@ const ZV = (8 * ZA * ZN * TICK_HZ) / PERIOD;
 /** How far a genie strays either side of its lane, and ticks from one waypoint to the next. */
 export const GA = 30;
 export const WANDER = 1024;
+/**
+ * Most obstacles a rink gets (see layout): the top pair of icebergs (vortices, whirlwinds) and the
+ * centre penguin (shark, genie). More made the game hard to play (the user's call); obstacles()
+ * still draws up to 7 for a caller that asks.
+ */
+export const MAX_COUNT = 3;
 /** Obstacles kept for a count of 0 to 7 (see obstacles): bit i keeps index i of the full layout. */
 const MASKS = [0, 0b100000, 0b11, 0b100011, 0b1010011, 0b1110011, 0b1011111, 0b1111111];
 
@@ -245,13 +251,13 @@ export const obstacles = (
  * Rink geometry for a number of players. The rink is MAX_SIZE on each side whatever the players:
  * room to play, and a table's rink no longer changes size under its players. It used to grow as
  * √(players / 3), from 1 (up to 3 players) to MAX_SIZE (12 and more).
- * Obstacles: 8 - players, from 7 (1 player) down to none from 8 players on: the more players, the
- * fewer obstacles, the room is theirs (the user's call; it was the other way round). Always in
+ * Obstacles: 8 - players, at most MAX_COUNT, none from 8 players on: the more players, the fewer
+ * obstacles, the room is theirs (the user's call; it was the other way round). Always in
  * mirrored pairs plus, when odd, a penguin on the centre line.
  */
 export const layout = (players: number): { size: number; count: number } => ({
   size: MAX_SIZE,
-  count: Math.min(7, Math.max(0, 8 - players)),
+  count: Math.min(MAX_COUNT, Math.max(0, 8 - players)),
 });
 
 /** The scene of round n (from 1; 0 while waiting plays round 1's): the rules' list takes turns. */
