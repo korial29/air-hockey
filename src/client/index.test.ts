@@ -300,6 +300,47 @@ describe('airHockey', () => {
     game.destroy();
   });
 
+  it('aims at the predicted pointer, and hides the cursor while the own mallet is in play', () => {
+    fakeContext();
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    socket.onopen!();
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector<HTMLCanvasElement>(
+        'canvas:last-of-type',
+      )!;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
+    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
+    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    const phase = (p: string) =>
+      socket.onmessage!({ data: JSON.stringify({ t: 'match', phase: p, round: 1, wins: [0, 0] }) });
+    // Waiting: the cursor shows.
+    phase('wait');
+    frame(0);
+    expect(canvas.style.cursor).toBe('');
+    phase('play');
+    frame(0);
+    expect(canvas.style.cursor).toBe('none');
+    // A raw move whose prediction is further on: the input goes to the predicted point.
+    const e = new MouseEvent('pointerrawupdate', { clientX: 100, clientY: 180 });
+    Object.assign(e, {
+      getPredictedEvents: () => [
+        { clientX: 150, clientY: 180 },
+        { clientX: 200, clientY: 180 },
+      ],
+    });
+    canvas.dispatchEvent(e);
+    const sent = socket.sent.filter(d => typeof d != 'string') as ArrayBuffer[];
+    expect(decodeInput(sent.at(-1)!)).toEqual({ x: 500, y: 250 });
+    // The podium: the cursor is back.
+    phase('end');
+    frame(0);
+    expect(canvas.style.cursor).toBe('');
+    game.destroy();
+  });
+
   it('measures the round trip with a ping every 2 s, answered by a pong', () => {
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
