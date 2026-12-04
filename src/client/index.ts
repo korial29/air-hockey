@@ -248,17 +248,14 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     if (team != null) {
       const z = P.w.size;
       const r = canvas.getBoundingClientRect();
-      // In 3D, the point of the ice under the pointer, a little above it: the mallet's middle.
       if (!g3) {
         return;
       }
+      // Where the browser expects the pointer to be by the next frame, where it can tell: the
+      // mallet is drawn a frame or two after the event, it then stands under the pointer.
+      const { clientX: x, clientY: y } = e.getPredictedEvents?.().at(-1) ?? e;
       // The point of the rink under the pointer, a little above it: the mallet's middle.
-      const at = g3.unproject(
-        (e.clientX - r.left) / r.width,
-        (e.clientY - r.top) / r.height,
-        35,
-        z,
-      );
+      const at = g3.unproject((x - r.left) / r.width, (y - r.top) / r.height, 35, z);
       me = clampPaddle(team, ...at, z);
       dirty = true;
       // At once, not on the next frame: up to 16 ms sooner on the host.
@@ -274,6 +271,9 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       dirty = false;
     }
   };
+  // The raw moves too, where the browser has them (Chromium, secure pages): they come as the
+  // pointer moves, not held for the next frame. The usual move after it changes nothing more.
+  canvas.addEventListener('pointerrawupdate', onPointer as EventListener, ac);
   canvas.addEventListener('pointermove', onPointer, ac);
   canvas.addEventListener('pointerdown', onPointer, ac);
 
@@ -335,6 +335,11 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     c.textBaseline = 'middle';
     // The 3D view lies under this canvas: only the HUD, names and round messages go on it.
     c.clearRect(0, 0, L.w, L.h);
+    // While playing the own mallet is the pointer: the system cursor, drawn frames ahead of the
+    // game, would only show how far behind it the mallet is.
+    const playing =
+      players.get(you)?.team != null && (match?.phase == 'play' || match?.phase == 'ready');
+    canvas.style.cursor = playing && g3 ? 'none' : '';
     const obs3: Obstacle3D[] = [];
     const pads3: Thing3D[] = [];
     const spells: Spell3D[] = [];
