@@ -7,8 +7,9 @@ import type { Obstacle, Rank, SocketLike, Team } from '../shared/types';
 import { airHockey } from './index';
 import type * as Predict from './predict';
 import type * as Sound from './sound';
+import type { View3D } from './three';
 import { CREASE, PADDLE_R, PUCK_R, STUN, W } from '../shared/constants';
-import { MIN_PADDLE_PX, MIN_PUCK_PX, TOP } from './util';
+import { TOP } from './util';
 
 vi.mock('../shared/physics', async importOriginal => ({
   ...(await importOriginal<object>()),
@@ -79,6 +80,35 @@ vi.mock('./predict', async importOriginal => {
     },
   };
 });
+
+/**
+ * The 3D view, faked: every view drawn is kept, the pointer maps flat onto the rink (the canvas
+ * fraction times the rink), and back. fake.gl false: no WebGL2.
+ */
+const views = vi.hoisted(() => [] as View3D[]);
+const gl = vi.hoisted(() => ({ on: true }));
+vi.mock('./three', () => ({
+  scene: () =>
+    gl.on
+      ? {
+          draw: (v: View3D) => views.push(v),
+          // As a flat rink between the HUD bands of the 4:3 frame (W × 1500, rink 200 down).
+          unproject: (fx: number, fy: number, _h: number, size: number) => [
+            fx * 2500 * size,
+            (fy * 1500 - 200) * size,
+          ],
+          project: (x: number, y: number, _h: number, size: number) => [
+            x / (2500 * size),
+            (y / size + 200) / 1500,
+          ],
+          side: () => {},
+          resize: () => {},
+          destroy: () => {},
+        }
+      : null,
+}));
+/** The last view drawn. */
+const last = () => views[views.length - 1];
 
 const fakeSocket = () => {
   const sent: (string | ArrayBuffer)[] = [];
@@ -179,6 +209,8 @@ const rank = (id: number, team: 0 | 1, goals: number, left?: boolean): Rank => (
 
 afterEach(() => {
   document.body.innerHTML = '';
+  views.length = 0;
+  gl.on = true;
   vi.restoreAllMocks();
 });
 
@@ -190,7 +222,7 @@ describe('airHockey', () => {
     const game = airHockey(container, { name: 'Ana', socket });
 
     const wrap = container.firstElementChild!;
-    expect(wrap.shadowRoot!.querySelector('canvas')).not.toBeNull();
+    expect(wrap.shadowRoot!.querySelector<HTMLCanvasElement>('canvas:last-of-type')).not.toBeNull();
     expect(socket.binaryType).toBe('arraybuffer');
 
     const opened = vi.fn();
@@ -238,7 +270,10 @@ describe('airHockey', () => {
     const game = airHockey(document.body, { name: 'Ana', socket });
     socket.onopen!();
     const inputs = () => socket.sent.filter(d => typeof d != 'string') as ArrayBuffer[];
-    const canvas = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector<HTMLCanvasElement>(
+        'canvas:last-of-type',
+      )!;
     // 1000 × 600 CSS px for 2500 × 1500 field units: 0.4 px per unit, the rink TOP × 0.4 px down.
     canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
     const move = (x: number) =>
@@ -334,7 +369,9 @@ describe('airHockey', () => {
     expect(y('Round 2/3 · 1–0 · first to 10')).toBeLessThan(TOP);
     expect(y('Left')).toBeGreaterThan(TOP + 1125);
     expect(y('Right')).toBeGreaterThan(TOP + 1125);
-    expect(texts.filter(t => t == 'Ana')).toHaveLength(2);
+    // The own mallet carries no name (it is the one in front of the player): the HUD's only.
+    expect(texts.filter(t => t == 'Ana')).toHaveLength(1);
+    expect(last().paddles).toEqual([expect.objectContaining({ x: 400, y: 450, color: '#f00' })]);
     expect(y('GOAL!')).toBeUndefined();
 
     const ranking = [rank(1, 0, 2), rank(2, 0, 5), rank(3, 1, 0, true)];
@@ -546,14 +583,17 @@ describe('airHockey', () => {
   });
 
   it('moves the own paddle in the countdown and keeps the pointer as its target into play', () => {
-    const texts = fakeContext();
+    fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
     const clock = vi.spyOn(performance, 'now').mockReturnValue(0);
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
     socket.onopen!();
-    const canvas = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector<HTMLCanvasElement>(
+        'canvas:last-of-type',
+      )!;
     canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
     const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
     socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
@@ -570,12 +610,11 @@ describe('airHockey', () => {
           paddles: [{ id: 3, x: 400, y }],
         }),
       });
-    /** Field y of the own paddle's name (drawn above it, before the HUD lists it) at time t. */
+    /** World y of the own paddle drawn at time t. */
     const name = (t: number) => {
       clock.mockReturnValue(t);
-      texts.at.length = 0;
       frame(0);
-      return texts.at.find(([s]) => s == 'Ana')![1];
+      return last().paddles[0].y;
     };
     send('ready');
     snap(450);
@@ -584,8 +623,7 @@ describe('airHockey', () => {
     canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 100, clientY: 180 }));
     const moved = name(100);
     expect(decodeInput(socket.sent.at(-1) as ArrayBuffer)).toEqual({ x: 250, y: 250 });
-    // The default 300 px canvas: 300 / W px per field unit.
-    expect(moved).toBeCloseTo(still - (200 * 300) / W);
+    expect(moved).toBeCloseTo(still - 200);
     // Play: the host had it half-way; the pointer, still, remains the target.
     send('play');
     snap(350);
@@ -597,21 +635,28 @@ describe('airHockey', () => {
     game.destroy();
   });
 
-  it('draws the ice arena with its obstacles and hit animations, and the classic one', () => {
-    const texts = fakeContext();
+  it('draws each scene in 3D with its obstacles at the snapshot tick; the classic table bare', () => {
+    fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
-    const draw = () => {
-      texts.length = texts.styles.length = 0;
-      vi.mocked(obstacles).mockClear();
-      frame(0);
-      return texts;
-    };
     socket.onopen!();
     const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
     socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    const scene = (arena: string, more = {}) =>
+      socket.onmessage!({
+        data: JSON.stringify({
+          t: 'match',
+          phase: 'play',
+          arena,
+          round: 1,
+          rounds: 3,
+          goals: 10,
+          wins: [0, 0],
+          ...more,
+        }),
+      });
     const snap = (x: number, vx: number) =>
       socket.onmessage!({
         data: encodeSnapshot({
@@ -621,10 +666,15 @@ describe('airHockey', () => {
           paddles: [{ id: 3, x: 400, y: 450 }],
         }),
       });
+    const draw = () => {
+      vi.mocked(obstacles).mockClear();
+      frame(0);
+      return last();
+    };
     snap(300, 0);
 
-    // Before any match message: the ice arena, at the snapshot tick.
-    draw();
+    // Before any match message: the ice, at the snapshot tick, its iceberg and penguin.
+    expect(draw()).toMatchObject({ arena: 'ice', size: 1 });
     expect(obstacles).toHaveBeenCalledWith(
       'ice',
       expect.any(Number),
@@ -635,80 +685,56 @@ describe('airHockey', () => {
       expect.any(Array),
     );
     expect(vi.mocked(obstacles).mock.calls[0][1]).toBeGreaterThanOrEqual(42);
-    // Pale ice, nets, a penguin (orange beak and feet) and a faceted iceberg; no hit yet.
-    expect(texts.styles).toEqual(expect.arrayContaining(['#e6f2f9', '#f39a1c']));
-    expect(texts.styles.some(s => String(s).startsWith('hsl(196'))).toBe(true);
-    expect(texts.styles).not.toContain('#e6faff');
-    expect(texts).not.toContain('★');
-
-    // The puck just hit both: shards fly off the iceberg, stars circle the penguin.
+    expect(last().obs.map(({ o }) => o.kind)).toEqual(['iceberg', 'penguin']);
+    expect(last().puck).toMatchObject({ x: 300, y: 600, r: PUCK_R, fast: false });
+    expect(last().paddles).toEqual([{ x: 400, y: 450, r: PADDLE_R, color: '#f00', alpha: 1 }]);
+    // The puck just hit both: their hit times reach the view; long ago, at rest.
     fake.hits.push(performance.now(), performance.now());
-    expect(draw().filter(t => t == '★')).toHaveLength(3);
-    expect(texts.styles).toContain('#e6faff');
-    // The rink is painted once, then copied from its image.
-    expect(texts.styles).not.toContain('#e6f2f9');
-    // Long ago: back to rest.
+    expect(draw().obs.map(o => o.age)).toEqual([expect.closeTo(0, -1), expect.closeTo(0, -1)]);
     fake.hits.splice(0, 2, -5000, -5000);
-    expect(draw()).not.toContain('★');
-    // Paddling along: its flippers and its body turn with the beat.
-    const now = performance.now();
-    const clock = vi.spyOn(performance, 'now');
-    const beat = (ms: number) => {
-      clock.mockReturnValue(now + ms);
-      texts.turns.length = 0;
-      draw();
-      return [...texts.turns];
-    };
-    expect(beat(0)).not.toEqual(beat(300));
-    clock.mockRestore();
-
-    // A fast puck leaves a trail over a few frames.
+    expect(draw().obs.every(o => o.age > 5000)).toBe(true);
+    // A fast puck: the view leaves a trail.
     snap(600, 2000);
-    draw();
-    snap(640, 2000);
-    expect(() => draw()).not.toThrow();
+    expect(draw().puck!.fast).toBe(true);
 
-    // Classic: the dark table, no obstacle drawn.
-    const match = { phase: 'play', round: 1, rounds: 3, goals: 10, wins: [0, 0] };
-    socket.onmessage!({ data: JSON.stringify({ t: 'match', arena: 'classic', ...match }) });
-    snap(300, 0);
-    draw();
-    expect(obstacles).toHaveBeenCalledWith(
-      'classic',
-      expect.any(Number),
-      1,
-      7,
-      0,
-      expect.any(Array),
-      expect.any(Array),
-    );
-    expect(texts.styles).toContain('#0d2233');
-    expect(texts.styles).not.toContain('#f39a1c');
-    expect(texts.styles).not.toContain('#e6f2f9');
+    // Each scene its own obstacles; the classic table none.
+    for (const [arena, kinds] of [
+      ['sea', ['vortex', 'shark']],
+      ['desert', ['whirlwind', 'genie']],
+      ['classic', []],
+    ] as const) {
+      scene(arena);
+      snap(300, 0);
+      expect(draw().arena).toBe(arena);
+      expect(last().obs.map(({ o }) => o.kind)).toEqual(kinds);
+    }
     game.destroy();
   });
-
-  it('draws a bigger rink: world in world units, names at their size, rink repainted', () => {
-    const texts = fakeContext();
+  it('draws a bigger rink in world units, the size passed on; the pointer maps through it', () => {
+    fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
-    const canvas = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
+    socket.onopen!();
+    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
+    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    const scene = (arena: string, more = {}) =>
+      socket.onmessage!({
+        data: JSON.stringify({
+          t: 'match',
+          phase: 'play',
+          arena,
+          round: 1,
+          rounds: 3,
+          goals: 10,
+          wins: [0, 0],
+          ...more,
+        }),
+      });
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector('canvas:last-of-type')!;
     canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
-    // 1200 px wide: paddles stay above their minimum drawn size even at size 2.
-    canvas.width = 1200;
-    const draw = () => {
-      texts.length = texts.styles.length = texts.at.length = 0;
-      vi.mocked(obstacles).mockClear();
-      frame(0);
-      return texts;
-    };
-    // The paddle name on the rink (the first one drawn, the HUD lists it too): canvas y, px.
-    const label = () => {
-      const [, y, px] = texts.at.find(([s]) => s == 'Ana')!;
-      return [y, px];
-    };
     const snap = (size: number) =>
       socket.onmessage!({
         data: encodeSnapshot({
@@ -718,51 +744,15 @@ describe('airHockey', () => {
           paddles: [{ id: 3, x: 400 * size, y: 450 * size }],
         }),
       });
-    const send = (size?: number, count?: number, seed?: number) =>
-      socket.onmessage!({
-        data: JSON.stringify({
-          t: 'match',
-          phase: 'play',
-          arena: 'ice',
-          size,
-          count,
-          seed,
-          round: 1,
-          rounds: 3,
-          goals: 10,
-          wins: [0, 0],
-        }),
-      });
-    socket.onopen!();
-    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
-    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
-    snap(1);
-
-    // Size 1: what was drawn before the rink could grow, names in field units above the rink.
-    draw();
-    expect(obstacles).toHaveBeenCalledWith(
-      'ice',
-      expect.any(Number),
-      1,
-      7,
-      0,
-      expect.any(Array),
-      expect.any(Array),
-    );
-    expect(texts.styles).toContain('#e6f2f9');
-    const [above, name] = label();
-    // 1200 px canvas: 1200 / W px per unit, the paddle at (TOP + 450) · k px, the name above it
-    // (font 35 units).
-    const k = 1200 / W;
-    expect(above).toBeCloseTo((TOP + 450 - PADDLE_R - 17.5) * k);
-    expect(name).toBeCloseTo(35 * k);
-    expect(draw().styles).not.toContain('#e6f2f9');
-
-    // Size 2, 5 obstacles, icebergs placed by seed 99: requested as such, the rink is painted
-    // again, once.
-    send(2, 5, 99);
+    const draw = () => {
+      vi.mocked(obstacles).mockClear();
+      frame(0);
+      return last();
+    };
+    // Size 2, 5 obstacles, icebergs placed by seed 99: requested as such, drawn in world units.
+    scene('ice', { size: 2, count: 5, seed: 99 });
     snap(2);
-    draw();
+    expect(draw().size).toBe(2);
     expect(obstacles).toHaveBeenCalledWith(
       'ice',
       expect.any(Number),
@@ -772,13 +762,7 @@ describe('airHockey', () => {
       expect.any(Array),
       expect.any(Array),
     );
-    expect(texts.styles).toContain('#e6f2f9');
-    // The name keeps its size on screen, the paddle shrinks to half.
-    expect(label()[1]).toBeCloseTo(name);
-    expect(label()[0]).toBeCloseTo((TOP + 450 - PADDLE_R / 2 - 17.5) * k);
-    expect(texts.styles).toContain('#f00');
-    expect(draw().styles).not.toContain('#e6f2f9');
-
+    expect(last().paddles[0]).toMatchObject({ x: 800, y: 900 });
     // The pointer maps to world units, and the clamp gets the size.
     const move = () =>
       canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 200, clientY: 180 }));
@@ -786,85 +770,35 @@ describe('airHockey', () => {
     frame(0);
     expect(decodeInput(socket.sent.at(-1) as ArrayBuffer)).toEqual({ x: 1000, y: 500 });
     expect(clampPaddle).toHaveBeenLastCalledWith(0, 1000, 500, 2);
-
-    // Back to the defaults (no size in the message): size 1, repainted, same name size.
-    send();
+    // Back to the defaults (no size in the message): size 1.
+    scene('ice');
     snap(1);
-    draw();
-    expect(obstacles).toHaveBeenCalledWith(
-      'ice',
-      expect.any(Number),
-      1,
-      7,
-      0,
-      expect.any(Array),
-      expect.any(Array),
-    );
-    expect(texts.styles).toContain('#e6f2f9');
-    expect(label()).toEqual([above, name]);
+    expect(draw().size).toBe(1);
     move();
     frame(0);
     expect(decodeInput(socket.sent.at(-1) as ArrayBuffer)).toEqual({ x: 500, y: 250 });
     game.destroy();
   });
-
-  it('draws the puck and paddles at least MIN_PUCK_PX and MIN_PADDLE_PX wide, physics aside', () => {
+  it('shows a message instead of the game without WebGL2, and ignores the pointer', () => {
+    gl.on = false;
     const texts = fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
-    const canvas = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
     socket.onopen!();
     const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
     socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
-    const match = (size: number) =>
-      socket.onmessage!({
-        data: JSON.stringify({ t: 'match', phase: 'play', arena: 'ice', size, count: 5 }),
-      });
-    const snap = (size: number) =>
-      socket.onmessage!({
-        data: encodeSnapshot({
-          tick: 42,
-          score: [0, 0],
-          puck: { x: 1000 * size, y: 560 * size, vx: 0, vy: 0 },
-          paddles: [{ id: 3, x: 400 * size, y: 450 * size }],
-        }),
-      });
-    // Drawn radii in CSS px: [puck, paddle], and the canvas y of the name over the paddle.
-    const radii = (width: number, dpr = 1) => {
-      vi.spyOn(window, 'devicePixelRatio', 'get').mockReturnValue(dpr);
-      canvas.width = width * dpr;
-      texts.arcs.length = texts.at.length = 0;
-      frame(0);
-      const r = (color: string) => texts.arcs.find(([s]) => s == color)![1] / dpr;
-      return [r('#141a24'), r('#f00'), texts.at.find(([s]) => s == 'Ana')![1] / dpr];
-    };
-
-    match(2);
-    snap(2);
-    // A phone: 343 CSS px for 2 · W world units, the puck would be under 2 px wide.
-    const [puck, paddle, y] = radii(343);
-    expect(puck).toBeCloseTo(MIN_PUCK_PX);
-    expect(paddle).toBeCloseTo(MIN_PADDLE_PX);
-    // The name clears the drawn paddle: its font is 12 px, half of it above the paddle.
-    expect(y).toBeCloseTo(((TOP + 450) * 343) / W - MIN_PADDLE_PX - 6);
-    // Same CSS size on a 3x screen.
-    radii(343, 3).forEach((v, i) => expect(v).toBeCloseTo([puck, paddle, y][i], 1));
-    // A wide canvas draws the true radii: 1440 px for 2 · W units.
-    const [p2, d2] = radii(1440);
-    expect(p2).toBeCloseTo((PUCK_R * 1440) / (2 * W));
-    expect(d2).toBeCloseTo((PADDLE_R * 1440) / (2 * W));
-    // Size 1 on a wider phone: the paddle at its true size; the puck raised.
-    match(1);
-    snap(1);
-    expect((PADDLE_R * 400) / W).toBeGreaterThan(MIN_PADDLE_PX);
-    expect(radii(400).slice(0, 2)).toEqual(
-      [MIN_PUCK_PX, (PADDLE_R * 400) / W].map(v => expect.closeTo(v)),
-    );
+    socket.onmessage!({ data: JSON.stringify({ t: 'match', phase: 'wait', round: 0 }) });
+    frame(0);
+    expect(texts).toContain('Your browser cannot show the game (WebGL2 is off)');
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector('canvas:last-of-type')!;
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 10, clientY: 10 }));
+    expect(socket.sent.filter(d => typeof d != 'string')).toEqual([]);
+    expect(views).toEqual([]);
     game.destroy();
   });
-
   it('has a full screen button on the wrapper, unless disabled or unsupported', async () => {
     const fs = (on: boolean) =>
       Object.defineProperty(document, 'fullscreenEnabled', { value: on, configurable: true });
@@ -965,7 +899,7 @@ describe('airHockey', () => {
     const root = wrap.shadowRoot!;
     expect(root.querySelector('style')!.textContent).toContain(':host{display:flex;');
     const box = root.querySelector('div')!;
-    const canvas = root.querySelector('canvas')!;
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas:last-of-type')!;
     // A wide page: height-bound, the score bands go on the sides.
     Object.defineProperties(wrap, { clientWidth: { value: 1600 }, clientHeight: { value: 600 } });
     resized();
@@ -999,7 +933,7 @@ describe('airHockey', () => {
     expect(root.querySelector('style')!.textContent).toContain(
       '@media (orientation:landscape) and (max-height:500px){canvas{aspect-ratio:2930/1125}',
     );
-    const canvas = root.querySelector('canvas')!;
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas:last-of-type')!;
     Object.defineProperties(canvas, {
       clientWidth: { value: 844 },
       clientHeight: { value: 324 },
@@ -1039,18 +973,6 @@ describe('airHockey', () => {
     expect(texts).not.toContain('4 : 2');
     expect(texts.ys.get('Left')).toBeLessThan(100);
     expect(texts.ys.get('first to 10')).toBeGreaterThan(1000);
-    // The paddle name sits over the paddle: the rink is not shifted down.
-    expect(texts.ys.get('Ana')).toBeLessThan(450);
-
-    // The pointer maps through the WIDE frame.
-    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 844, height: 324 }) as DOMRect;
-    canvas.dispatchEvent(
-      new MouseEvent('pointermove', { clientX: ((215 + 500) * 844) / 2930, clientY: 162 }),
-    );
-    frame(0);
-    const { x, y } = decodeInput(socket.sent.at(-1) as ArrayBuffer)!;
-    expect(x).toBeCloseTo(500, 0);
-    expect(y).toBeCloseTo(562.5, 0);
     game.destroy();
     vi.unstubAllGlobals();
   });
@@ -1064,7 +986,10 @@ describe('airHockey', () => {
     const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
     socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
     socket.onmessage!({ data: JSON.stringify({ t: 'match', phase: 'play', size: 2 }) });
-    const canvas = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector<HTMLCanvasElement>(
+        'canvas:last-of-type',
+      )!;
     const input = (rect: DOMRect, fx: number, fy: number) => {
       canvas.getBoundingClientRect = () => rect;
       canvas.dispatchEvent(
@@ -1084,128 +1009,16 @@ describe('airHockey', () => {
     game.destroy();
   });
 
-  it('draws damage, removal, ghosts and returns from the obstacle states', () => {
-    const texts = fakeContext();
+  it('hands each obstacle state to the 3D view: hits, removal from where it was, ghost, return', () => {
+    fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
-    const draw = () => {
-      texts.length = texts.styles.length = texts.strokes.length = 0;
-      texts.alphas.length = texts.moves.length = 0;
-      vi.mocked(obstacles).mockClear();
-      frame(0);
-      return texts;
-    };
     socket.onopen!();
-    socket.onmessage!({
-      data: encodeSnapshot({
-        tick: 4000,
-        score: [0, 0],
-        puck: { x: 300, y: 600, vx: 0, vy: 0 },
-        paddles: [],
-      }),
-    });
-    // Ticks (240 Hz): seconds since removal. Iceberg 0, penguin 1.
-    const sec = (v: number) => v * 240;
-    const set = (berg: [number, number], pen: [number, number], angle = 0) =>
-      (fake.obs = [
-        { hits: berg[0], since: berg[1], angle: 0 },
-        { hits: pen[0], since: pen[1], angle },
-      ]);
-    const facets = () => texts.styles.filter(v => String(v).startsWith('hsl(196')).length;
-    const cracks = () => texts.strokes.filter(v => v == '#2b6d96').length;
-
-    // Missing states: intact and in play.
-    fake.obs = undefined;
-    draw();
-    expect(facets()).toBeGreaterThan(0);
-    expect(cracks()).toBe(0);
-    expect(texts.styles).toContain('#f39a1c');
-
-    // In play: one hit, a crack; two, branching cracks and a chipped corner (darker facets).
-    set([0, -1], [0, -1]);
-    const intact = draw().styles.filter(v => String(v).startsWith('hsl(196'));
-    expect(cracks()).toBe(0);
-    set([1, -1], [0, -1]);
-    draw();
-    expect(cracks()).toBe(1);
-    set([2, -1], [0, -1]);
-    draw();
-    expect(cracks()).toBe(3);
-    expect(texts.styles.filter(v => String(v).startsWith('hsl(196'))).not.toEqual(intact);
-
-    // Shattered 0.3 s ago: shards and ice dust, no whole iceberg (no outline); at 5 s, nothing.
-    set([3, sec(0.3)], [0, -1]);
-    draw();
-    expect(texts.styles).toContain('#f8fdff');
-    expect(facets()).toBeGreaterThan(0);
-    expect(texts.strokes).not.toContain('#fffa');
-    set([3, sec(5)], [0, -1]);
-    draw();
-    expect(facets()).toBe(0);
-    expect(texts.styles).not.toContain('#f8fdff');
-    // Broken a second time: it shatters where the first return put it (one removal less), its
-    // ghost and its return go where the second one does.
-    fake.obs = [{ hits: 3, since: sec(0.3), angle: 0, times: 2 }];
-    draw();
-    expect(obstacles).toHaveBeenCalledWith('ice', expect.any(Number), 1, 7, 0, [2], [0]);
-    expect(obstacles).toHaveBeenCalledWith('ice', expect.any(Number), 1, 7, 0, [1]);
-
-    // Penguin shot out 0.5 s ago along +x: it flies from where it was at removal, stars around it.
-    set([0, -1], [1, sec(0.5)], 0);
-    draw();
-    // The predicted tick runs on real time: a loaded machine adds a few ticks between steps.
-    expect(obstacles).toHaveBeenCalledWith(
-      'ice',
-      expect.closeTo(4000 - sec(0.5), -1),
-      1,
-      7,
-      0,
-      expect.any(Array),
-    );
-    expect(texts.filter(t => t == '★')).toHaveLength(3);
-    expect(texts.moves).toContainEqual([1000 + 50 * 24 * 0.5, 500]);
-    // Gone for good at 2 s: nothing drawn for it.
-    set([0, -1], [1, sec(2)]);
-    expect(draw().styles).not.toContain('#f39a1c');
-
-    // Ghosts at 8 s and 9.5 s: see-through (25 to 45 %), at their place, with a ring.
-    for (const t of [8, 9.5]) {
-      set([3, sec(t)], [1, sec(t)]);
-      draw();
-      expect(facets()).toBeGreaterThan(0);
-      expect(texts.styles).toContain('#f39a1c');
-      expect(texts.strokes).toContain('#7fe3ff');
-      const a = texts.alphas.filter(v => v < 1);
-      expect(a.some(v => v >= 0.25 && v <= 0.45)).toBe(true);
-      expect(cracks()).toBe(0);
-    }
-
-    // Back in play: a pop (white ring) for 300 ms, then the plain obstacle.
-    const now = performance.now();
-    const clock = vi.spyOn(performance, 'now').mockReturnValue(now);
-    set([0, -1], [0, -1]);
-    expect(draw().strokes).toContain('#fff');
-    clock.mockReturnValue(now + 400);
-    expect(draw().strokes).not.toContain('#fff');
-    expect(texts.alphas.filter(v => v > 0 && v < 1)).toEqual([]);
-    fake.obs = undefined;
-    game.destroy();
-  });
-  it('draws the sea scene: water and waves, vortices, big sharks, the doubloon; the rink repainted per scene', () => {
-    const texts = fakeContext();
-    let frame: FrameRequestCallback = () => {};
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
-    const socket = fakeSocket();
-    const game = airHockey(document.body, { name: 'Ana', socket });
-    const draw = () => {
-      texts.length = texts.styles.length = texts.strokes.length = 0;
-      vi.mocked(obstacles).mockClear();
-      frame(0);
-      return texts;
-    };
-    const scene = (arena: string) =>
+    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
+    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    const scene = (arena: string, more = {}) =>
       socket.onmessage!({
         data: JSON.stringify({
           t: 'match',
@@ -1215,122 +1028,89 @@ describe('airHockey', () => {
           rounds: 3,
           goals: 10,
           wins: [0, 0],
+          ...more,
         }),
       });
-    socket.onopen!();
-    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
-    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
-    const snap = () =>
-      socket.onmessage!({
-        data: encodeSnapshot({
-          tick: 42,
-          score: [0, 0],
-          puck: { x: 300, y: 600, vx: 0, vy: 0 },
-          paddles: [{ id: 3, x: 400, y: 450 }],
-        }),
-      });
-    const facets = (h: string) => texts.styles.filter(v => String(v).startsWith(h)).length;
-    snap();
-
-    // Round 1 on the ice, painted once.
-    expect(draw().styles).toContain('#e6f2f9');
-    expect(draw().styles).not.toContain('#e6f2f9');
-
-    // Round 2 at sea: the rink is painted again (deep water, rope, rail), waves on top.
-    scene('sea');
-    snap();
-    expect(() => draw()).not.toThrow();
+    scene('ice');
+    socket.onmessage!({
+      data: encodeSnapshot({
+        tick: 4000,
+        score: [0, 0],
+        puck: { x: 300, y: 600, vx: 0, vy: 0 },
+        paddles: [],
+      }),
+    });
+    const draw = () => {
+      vi.mocked(obstacles).mockClear();
+      frame(0);
+      return last().obs;
+    };
+    // Ticks (240 Hz): seconds since removal. Iceberg 0, penguin 1.
+    const sec = (v: number) => v * 240;
+    const set = (berg: [number, number], pen: [number, number], angle = 0) =>
+      (fake.obs = [
+        { hits: berg[0], since: berg[1], angle: 0 },
+        { hits: pen[0], since: pen[1], angle },
+      ]);
+    // Missing states: intact and in play.
+    fake.obs = undefined;
+    expect(draw().map(o => [o.hits, o.ms])).toEqual([
+      [0, -1],
+      [0, -1],
+    ]);
+    // Two hits: the iceberg's damage.
+    set([2, -1], [0, -1]);
+    expect(draw()[0]).toMatchObject({ hits: 2, ms: -1 });
+    // Shattered 0.3 s ago: ms since; broken a second time, it shatters where the first return
+    // put it (one removal less), and its ghost and return go where the second one does.
+    fake.obs = [{ hits: 3, since: sec(0.3), angle: 0, times: 2 }];
+    expect(draw()[0].ms).toBeCloseTo(300);
+    expect(obstacles).toHaveBeenCalledWith('ice', expect.any(Number), 1, 7, 0, [2], [0]);
+    expect(obstacles).toHaveBeenCalledWith('ice', expect.any(Number), 1, 7, 0, [1]);
+    // Penguin shot out 0.5 s ago along +y: from where it was at removal, the way it was shot.
+    set([0, -1], [1, sec(0.5)], Math.PI / 2);
+    expect(draw()[1]).toMatchObject({ angle: Math.PI / 2, ms: expect.closeTo(500) });
     expect(obstacles).toHaveBeenCalledWith(
-      'sea',
-      expect.any(Number),
+      'ice',
+      expect.closeTo(4000 - sec(0.5), -1),
       1,
       7,
       0,
       expect.any(Array),
-      expect.any(Array),
     );
-    expect(texts.styles).toContain('#0b4d6e');
-    expect(texts.strokes).toEqual(expect.arrayContaining(['#a8703c', '#d9bf86', '#ffffff45']));
-    expect(texts.styles).not.toContain('#e6f2f9');
-    // A vortex (foam and deep blue bands round a dark core, bubbles), no facet at all.
-    expect(facets('hsl(')).toBe(0);
-    expect(texts.styles).toEqual(expect.arrayContaining(['#03243d', '#d4f2ff']));
-    expect(texts.strokes).toEqual(expect.arrayContaining(['#eaf9ff', '#1d79b0']));
-    // A shark (grey back over a pale belly, fins, dorsal fin and its shadow, mouth, teeth, eyes),
-    // its gills, no penguin.
-    expect(texts.styles).toEqual(
-      expect.arrayContaining([
-        '#7f8e9a',
-        '#e3ebef',
-        '#5d6b77',
-        '#4a5863',
-        '#0003',
-        '#3a1a20',
-        '#f4f2e8',
-        '#111',
-      ]),
-    );
-    expect(texts.strokes).toContain('#3c4852');
-    expect(texts.styles).not.toContain('#f39a1c');
-    // The puck is a gold doubloon, the beacon kept; the name over a dark shadow.
-    expect(texts.styles).toContain('#e9b52c');
-    expect(texts.strokes).toEqual(expect.arrayContaining(['#a87314', '#fc3']));
-    expect(texts.styles).not.toContain('#141a24');
-    expect(texts.styles).toContain('#000a');
-    expect(texts.filter(t => t == 'Ana')).toHaveLength(3);
-    // Painted once: the water is copied, the waves drawn every frame.
-    expect(draw().styles).not.toContain('#0b4d6e');
-    expect(texts.strokes).toContain('#ffffff45');
-
-    // Hit: the vortex spins faster in a white gust ring; the shark jolts, spins, sees stars,
-    // bubbles burst.
-    const jolt = () => texts.moves.filter(([x, y]) => x && !y && Math.abs(x) <= 50 * 0.15);
-    fake.hits.splice(0, 2, performance.now(), performance.now());
-    texts.moves.length = 0;
-    expect(draw().filter(t => t == '★')).toHaveLength(3);
-    expect(jolt()).toHaveLength(1);
-    expect(texts.strokes).toEqual(expect.arrayContaining(['#fff', '#e8fdff']));
-    fake.hits.splice(0, 2, -5000, -5000);
-    texts.moves.length = 0;
-    expect(draw()).not.toContain('★');
-    expect(jolt()).toEqual([]);
-    expect(texts.strokes).not.toContain('#e8fdff');
-
-    // Back on the ice: painted again, no sea drawing left.
-    scene('ice');
-    snap();
-    draw();
-    expect(texts.styles).toContain('#e6f2f9');
-    expect(texts.strokes).not.toContain('#ffffff45');
-    expect(texts.styles).not.toContain('#e9b52c');
-    expect(texts.styles).toContain('#141a24');
+    // Back in play: the time since it came back, for its pop.
+    const now = performance.now();
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(now);
+    set([0, -1], [0, -1]);
+    expect(draw()[1].back).toBe(0);
+    clock.mockReturnValue(now + 400);
+    expect(draw()[1].back).toBeCloseTo(400);
+    fake.obs = undefined;
     game.destroy();
   });
-
-  it('draws vortex damage, closing, ghosts and returns; never a shark shot out; the puck swallowed', () => {
-    const texts = fakeContext();
+  it('swallows the puck at sea, down a vortex or into a shark; a splash where a vortex lets it up', () => {
+    fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
-    const draw = () => {
-      texts.length = texts.styles.length = texts.strokes.length = 0;
-      texts.alphas.length = texts.moves.length = 0;
-      frame(0);
-      return texts;
-    };
     socket.onopen!();
-    socket.onmessage!({
-      data: JSON.stringify({
-        t: 'match',
-        phase: 'play',
-        arena: 'sea',
-        round: 2,
-        rounds: 3,
-        goals: 10,
-        wins: [1, 0],
-      }),
-    });
+    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
+    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    const scene = (arena: string, more = {}) =>
+      socket.onmessage!({
+        data: JSON.stringify({
+          t: 'match',
+          phase: 'play',
+          arena,
+          round: 1,
+          rounds: 3,
+          goals: 10,
+          wins: [0, 0],
+          ...more,
+        }),
+      });
+    scene('sea');
     // Each one a new score: the puck jumps there, no easing toward it.
     let goals = 0;
     const snap = (puck = { x: 300, y: 600 }, held = -1) =>
@@ -1345,111 +1125,45 @@ describe('airHockey', () => {
           left: 1,
         }),
       });
-    snap();
-    const sec = (v: number) => v * 240;
-    const set = (vortex: [number, number], shark: [number, number]) =>
-      (fake.obs = [
-        { hits: vortex[0], since: vortex[1], angle: 0 },
-        { hits: shark[0], since: shark[1], angle: 0 },
-      ]);
-    const core = () => texts.styles.filter(v => v == '#03243d').length;
-
-    // In play: fainter and smaller with each swallow.
-    set([0, -1], [0, -1]);
-    draw();
-    expect(core()).toBe(1);
-    expect(texts.alphas.filter(v => v > 0 && v < 1)).toEqual([]);
-    set([2, -1], [0, -1]);
-    draw();
-    expect(core()).toBe(1);
-    expect(texts.alphas).toContain(0.5);
-
-    // Closed 0.3 s ago: its swirl spreads out and fades; at 5 s, nothing.
-    set([3, sec(0.3)], [0, -1]);
-    draw();
-    expect(core()).toBe(1);
-    expect(texts.alphas.some(v => Math.abs(v - 0.3125) < 1e-9)).toBe(true);
-    set([3, sec(5)], [0, -1]);
-    draw();
-    expect(core()).toBe(0);
-
-    // A shark is never shot out: whatever its state, it swims on.
-    set([0, -1], [7, -1]);
-    expect(draw().styles).toContain('#7f8e9a');
-
-    // Ghosts at 8 s and 9.5 s: see-through, a ring, bubbles rising.
-    for (const t of [8, 9.5]) {
-      set([3, sec(t)], [0, -1]);
-      draw();
-      expect(core()).toBe(1);
-      expect(texts.strokes.filter(v => v == '#e0fbff').length).toBeGreaterThan(2);
-      const a = texts.alphas.filter(v => v < 1);
-      expect(a.some(v => v >= 0.25 && v <= 0.45)).toBe(true);
-    }
-
-    // Back in play: a pop (white ring) for 300 ms, then the plain vortex.
+    const puck = () => (frame(0), last().puck!.r);
     const now = performance.now();
     const clock = vi.spyOn(performance, 'now').mockReturnValue(now);
-    set([0, -1], [0, -1]);
-    expect(draw().strokes).toContain('#fff');
-    clock.mockReturnValue(now + 400);
-    expect(draw().strokes).not.toContain('#fff');
-    expect(texts.strokes).not.toContain('#e0fbff');
-
-    // The doubloon, free; held by the vortex, smaller down its funnel, gone at its centre; in the
+    snap();
+    expect(puck()).toBe(PUCK_R);
+    // Held by the vortex (r 70 at 700, 300): smaller down its funnel, gone at its centre; in the
     // shark's belly, gone too.
-    const gold = () => {
-      texts.arcs.length = 0;
-      return draw().arcs.find(([s]) => s == '#e9b52c')?.[1];
-    };
-    const free = gold()!;
-    expect(free).toBeGreaterThan(0);
-    // Halfway down (it keeps sinking until the frame is drawn).
     snap({ x: 735, y: 300 }, 0);
-    expect(gold()).toBeGreaterThan(0);
-    expect(gold()).toBeLessThan(free * 0.51);
+    expect(puck()).toBeGreaterThan(0);
+    expect(puck()).toBeLessThan(PUCK_R * 0.51);
     snap({ x: 700, y: 300 }, 0);
-    expect(draw().styles).not.toContain('#e9b52c');
+    expect(puck()).toBe(0);
     snap({ x: 1000, y: 500 }, 1);
-    expect(draw().styles).not.toContain('#e9b52c');
+    expect(puck()).toBe(0);
     // Spat out by the shark: no splash.
     snap();
-    expect(draw().styles).toContain('#e9b52c');
-    expect(texts.strokes).not.toContain('#d2f2ff');
-
-    // Let up by the vortex: a splash where it surfaces, the doubloon popping up past its size,
-    // then the plain doubloon.
+    expect(puck()).toBe(PUCK_R);
+    expect(last().splash).toBeUndefined();
+    // Let up by the vortex: a splash where it surfaces, the puck popping up past its size.
     snap({ x: 700, y: 300 }, 0);
-    draw();
+    frame(0);
     clock.mockReturnValue(now + 1000);
     snap({ x: 1200, y: 500 });
-    texts.arcs.length = 0;
-    draw();
-    expect(texts.styles).not.toContain('#e9b52c');
-    expect(texts.arcs.every(([, r]) => r >= 0)).toBe(true);
-    expect(texts.strokes).toContain('#d2f2ff');
-    const at = (ms: number) => (clock.mockReturnValue(now + 1000 + ms), gold());
-    expect(at(60)).toBeGreaterThan(0);
-    expect(at(60)).toBeLessThan(free);
-    expect(at(300)).toBeGreaterThan(free * 1.05);
-    expect(texts.strokes).toContain('#d2f2ff');
-    expect(at(800)).toBeCloseTo(free);
-    expect(texts.strokes).not.toContain('#d2f2ff');
-    fake.obs = undefined;
+    frame(0);
+    expect(last().splash).toEqual({ x: 1200, y: 500, q: 0 });
+    const at = (ms: number) => (clock.mockReturnValue(now + 1000 + ms), puck());
+    expect(at(60)).toBeLessThan(PUCK_R);
+    expect(at(300)).toBeGreaterThan(PUCK_R * 1.05);
+    expect(last().splash!.q).toBeCloseTo(300 / 700);
+    expect(at(800)).toBeCloseTo(PUCK_R);
+    expect(last().splash).toBeUndefined();
     game.destroy();
   });
-
-  it('paints the creases and draws the extra defenders in one as see-through ghosts', () => {
-    const texts = fakeContext();
+  it('draws the extra defenders in a crease as see-through ghosts', () => {
+    fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
-    const draw = () => {
-      texts.length = texts.styles.length = texts.strokes.length = texts.alphas.length = 0;
-      frame(0);
-      return texts;
-    };
     socket.onopen!();
     // Three teammates, interpolated (the own paddle, 9, is not among them).
     const players = [1, 2, 3].map(id => ({ id, name: `P${id}`, color: '#f00', team: 0 }));
@@ -1480,33 +1194,27 @@ describe('airHockey', () => {
           ],
         }),
       });
+    const alphas = () => (frame(0), last().paddles.map(p => p.alpha));
     // Three defenders in their crease: the nearest solid, the two others see-through. Right
     // outside it, all three solid.
     snap(CREASE + 100);
-    draw();
-    expect(texts.strokes).toContain('#fff6');
-    expect(texts.alphas).not.toContain(0.35);
+    expect(alphas()).toEqual([1, 1, 1]);
     clock.mockReturnValue(t0 + 20);
     snap(100);
     clock.mockReturnValue(t0 + 200);
-    draw();
-    expect(texts.alphas.filter(a => a == 0.35)).toHaveLength(2);
+    expect(alphas()).toEqual([1, 0.35, 0.35]);
     game.destroy();
   });
-
-  it('draws the desert scene: sand, zellige, arches, whirlwinds, genies, the ruby; the rink repainted per scene', () => {
+  it("casts a genie's spell in the 3D view: bolt to the victim, the seconds left over it", () => {
     const texts = fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
     const socket = fakeSocket();
     const game = airHockey(document.body, { name: 'Ana', socket });
-    const draw = () => {
-      texts.length = texts.styles.length = texts.strokes.length = 0;
-      vi.mocked(obstacles).mockClear();
-      frame(0);
-      return texts;
-    };
-    const scene = (arena: string) =>
+    socket.onopen!();
+    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
+    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    const scene = (arena: string, more = {}) =>
       socket.onmessage!({
         data: JSON.stringify({
           t: 'match',
@@ -1516,77 +1224,10 @@ describe('airHockey', () => {
           rounds: 3,
           goals: 10,
           wins: [0, 0],
+          ...more,
         }),
       });
-    socket.onopen!();
-    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
-    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
-    const snap = () =>
-      socket.onmessage!({
-        data: encodeSnapshot({
-          tick: 42,
-          score: [0, 0],
-          puck: { x: 300, y: 600, vx: 0, vy: 0 },
-          paddles: [{ id: 3, x: 400, y: 450 }],
-        }),
-      });
-    snap();
-
-    // Round 1 on the ice, painted once.
-    expect(draw().styles).toContain('#e6f2f9');
-
-    // Then the desert: the rink is painted again (sand, ripples, zellige, sandstone, arches over
-    // a lattice), blowing sand on top.
     scene('desert');
-    snap();
-    expect(() => draw()).not.toThrow();
-    expect(obstacles).toHaveBeenCalledWith(
-      'desert',
-      expect.any(Number),
-      1,
-      7,
-      0,
-      expect.any(Array),
-      expect.any(Array),
-    );
-    expect(texts.styles).toEqual(
-      expect.arrayContaining(['#ddb064', '#1f4fa8', '#1aa3a3', '#c4532d', '#f4ecd8', '#2a1408aa']),
-    );
-    expect(texts.strokes).toEqual(
-      expect.arrayContaining(['#a8702e40', '#c99254', '#d9a95c', '#fff3d099']),
-    );
-    expect(texts.styles).not.toContain('#e6f2f9');
-    // A whirlwind (light and dark spiral bands round a dark core), a genie (blue body and arms,
-    // gold bracelets, black topknot): no iceberg, no penguin.
-    expect(texts.strokes).toEqual(expect.arrayContaining(['#9a642c', '#fbe6b8']));
-    expect(texts.styles).toEqual(expect.arrayContaining(['#5e3a1c', '#6e4422']));
-    expect(texts.styles).toEqual(expect.arrayContaining(['#3f8ee6', '#56a2f2', '#f2c230']));
-    expect(texts.strokes).toEqual(expect.arrayContaining(['#2f76c8', '#1d2430']));
-    expect(texts.styles.filter(v => String(v).startsWith('hsl(196'))).toEqual([]);
-    expect(texts.styles).not.toContain('#f39a1c');
-    // The puck is a ruby, the beacon kept; the name dark on the sand, no shadow.
-    expect(texts.styles).toEqual(expect.arrayContaining(['#c8102e', '#f0506499']));
-    expect(texts.strokes).toContain('#fc3');
-    expect(texts.styles).not.toContain('#141a24');
-    expect(texts.styles).not.toContain('#e9b52c');
-    expect(texts.styles).toContain('#3b2410');
-    expect(texts.styles).not.toContain('#000a');
-    // Painted once: the sand is copied, the blowing sand drawn every frame.
-    expect(draw().styles).not.toContain('#ddb064');
-    expect(texts.strokes).toContain('#fff3d099');
-
-    // Hit: a gust ring round the whirlwind; the genie spins in purple smoke, seeing stars.
-    fake.hits.splice(0, 2, performance.now(), performance.now());
-    expect(draw().filter(t => t == '★')).toHaveLength(3);
-    expect(texts.strokes).toContain('#fff6dc');
-    expect(texts.styles).toContain('#a77ce07a');
-    fake.hits.splice(0, 2, -5000, -5000);
-    expect(draw()).not.toContain('★');
-    expect(texts.strokes).not.toContain('#fff6dc');
-    expect(texts.styles).not.toContain('#a77ce07a');
-
-    // A genie's spell (the genie is obstacle 1), struck t ticks ago: its victim paralysed, the
-    // seconds left on it, a bolt from the genie all along; nothing without a spell.
     const now = performance.now();
     const clock = vi.spyOn(performance, 'now').mockReturnValue(now);
     socket.onmessage!({
@@ -1601,122 +1242,26 @@ describe('airHockey', () => {
       }),
     });
     clock.mockReturnValue(now + 100);
-    const zap = () => texts.strokes.filter(v => v == '#ffd84a').length;
+    // The genie is obstacle 1 (1000, 500), struck `cast` ticks ago.
     const spell = (cast: number) => {
       fake.obs = [
         { hits: 0, since: -1, angle: 0 },
         { hits: 0, since: -1, angle: 0, cast, victim: 7 },
       ];
-      return draw();
+      texts.length = 0;
+      frame(0);
+      return last().spells;
     };
-    expect(spell(-1)).not.toContain('5');
-    expect(zap()).toBe(0);
-    expect(spell(0)).toContain('5');
-    expect(zap()).toBe(2);
-    expect(spell(STUN - 200)).toContain('1');
-    expect(zap()).toBe(2);
+    expect(spell(-1)).toEqual([]);
+    expect(texts).not.toContain('5');
+    expect(spell(0)).toEqual([{ gx: 1000, gy: 500, vx: 1400, vy: 450, left: 1, fade: 0 }]);
+    expect(texts).toContain('5');
+    const late = spell(STUN - 24);
+    expect(late[0].left).toBeCloseTo(24 / STUN);
+    expect(late[0].fade).toBeGreaterThan(0);
+    expect(texts).toContain('1');
     fake.obs = undefined;
     clock.mockRestore();
-
-    // Back on the ice: painted again, no desert drawing left.
-    scene('ice');
-    snap();
-    draw();
-    expect(texts.styles).toContain('#e6f2f9');
-    expect(texts.strokes).not.toContain('#fff3d099');
-    expect(texts.styles).not.toContain('#c8102e');
-    expect(texts.styles).toContain('#141a24');
-    game.destroy();
-  });
-
-  it('draws whirlwind damage, removal, ghosts and returns from the obstacle states, the genie all along', () => {
-    const texts = fakeContext();
-    let frame: FrameRequestCallback = () => {};
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
-    const socket = fakeSocket();
-    const game = airHockey(document.body, { name: 'Ana', socket });
-    const draw = () => {
-      texts.length = texts.styles.length = texts.strokes.length = 0;
-      texts.alphas.length = texts.moves.length = texts.arcs.length = 0;
-      frame(0);
-      return texts;
-    };
-    socket.onopen!();
-    socket.onmessage!({
-      data: JSON.stringify({
-        t: 'match',
-        phase: 'play',
-        arena: 'desert',
-        round: 3,
-        rounds: 3,
-        goals: 10,
-        wins: [1, 1],
-      }),
-    });
-    socket.onmessage!({
-      data: encodeSnapshot({
-        tick: 4000,
-        score: [0, 0],
-        puck: { x: 300, y: 600, vx: 0, vy: 0 },
-        paddles: [],
-      }),
-    });
-    const sec = (v: number) => v * 240;
-    const set = (wind: [number, number], gen: [number, number], angle = 0) =>
-      (fake.obs = [
-        { hits: wind[0], since: wind[1], angle: 0 },
-        { hits: gen[0], since: gen[1], angle },
-      ]);
-    // The whirlwind's dark core, its radius (the grains drawn after it are smaller).
-    const core = () => Math.max(0, ...texts.arcs.filter(([s]) => s == '#5e3a1c').map(a => a[1]));
-
-    // In play: one hit, smaller and fainter; two, smaller and fainter still.
-    set([0, -1], [0, -1]);
-    draw();
-    const whole = core();
-    expect(whole).toBeGreaterThan(0);
-    expect(texts.alphas.filter(v => v > 0 && v < 1)).toEqual([]);
-    set([1, -1], [0, -1]);
-    draw();
-    expect(core()).toBeCloseTo(whole * 0.85);
-    expect(texts.alphas).toContain(0.75);
-    set([2, -1], [0, -1]);
-    draw();
-    expect(core()).toBeCloseTo(whole * 0.7);
-    expect(texts.alphas).toContain(0.5);
-
-    // Dissipated 0.3 s ago: the swirl spreads out and fades; at 5 s, nothing.
-    set([3, sec(0.3)], [0, -1]);
-    draw();
-    expect(core()).toBeGreaterThan(whole);
-    expect(texts.alphas).toContain(0.625);
-    set([3, sec(5)], [0, -1]);
-    draw();
-    expect(core()).toBe(0);
-    expect(texts.strokes).not.toContain('#9a642c');
-
-    // Ghosts at 8 s and 9.5 s: a see-through whirlwind in a sand-coloured ring. The genie is
-    // never shot out: there all along.
-    for (const t of [8, 9.5]) {
-      set([3, sec(t)], [0, -1]);
-      draw();
-      expect(core()).toBeGreaterThan(0);
-      expect(texts.strokes).toContain('#fff1c8');
-      const a = texts.alphas.filter(v => v < 1);
-      expect(a.some(v => v >= 0.25 && v <= 0.45)).toBe(true);
-      expect(texts.styles).toContain('#3f8ee6');
-    }
-
-    // Back in play: a pop (white ring) for 300 ms, then the plain whirlwind.
-    const now = performance.now();
-    const clock = vi.spyOn(performance, 'now').mockReturnValue(now);
-    set([0, -1], [0, -1]);
-    expect(draw().strokes).toContain('#fff');
-    expect(texts.styles).toContain('#3f8ee6');
-    clock.mockReturnValue(now + 400);
-    expect(draw().strokes).not.toContain('#fff');
-    expect(core()).toBeCloseTo(whole);
-    fake.obs = undefined;
     game.destroy();
   });
 });

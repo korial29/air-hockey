@@ -35,10 +35,14 @@ const DRAG = 0.7;
 const SLOT_SPEED = 300;
 /** Minimum speed of a puck leaving an obstacle: the pinball kick (× size). */
 const KICK = 1000;
-/** Turns per second of a puck caught in a whirlwind. */
-export const TURNS = 2.5;
 /**
- * Seconds a whirlwind holds the puck: HOLD, plus up to SWAY drawn at random. SWAY is 2 turns, so
+ * Turns per second of a puck caught in a whirlwind. Its speed there is the turn at the rim,
+ * 2π · TURNS · (o.r + PUCK_R) = 1900 at the biggest, and the sinking at SINK across it: together
+ * under PUCK_MAX_SPEED.
+ */
+export const TURNS = 2;
+/**
+ * Seconds a whirlwind holds the puck: HOLD, plus up to SWAY drawn at random. SWAY is 1.6 turns, so
  * the puck leaves in any direction.
  */
 export const HOLD = 0.6;
@@ -49,8 +53,12 @@ export const FLING = 1400;
 export const CHEW = 0.6;
 /** A puck coming up from a vortex stays this far from the goal lines (× size). */
 const SHORE = 300;
-/** Speed a caught puck sinks into a whirlwind's eye or a vortex and comes back out at, units/s. */
-const SINK = 600;
+/**
+ * Speed a caught puck sinks into a whirlwind's eye or a vortex and comes back out at, units/s: the
+ * 2 · PUCK_R from the rim to the eye's edge take 0.09 s each way, so the puck spends most of the
+ * shortest hold deep in the eye.
+ */
+const SINK = 1400;
 /** Clearance a served puck keeps from paddles and obstacles, and the step between serve spots tried. */
 const SERVE_GAP = 40;
 const SERVE_STEP = 160;
@@ -151,16 +159,17 @@ const clear = (w: World, obs: Obstacle[], x: number, y: number): boolean =>
   obs.every(o => Math.hypot(o.x - x, o.y - y) > o.r + PUCK_R + SERVE_GAP);
 
 /**
- * Serves the puck at rest at x, on the centre row or the nearest clear spot along it, not in play:
- * a paddle left on the spot would otherwise shove the puck the moment it appears, into a goal
- * again and again.
+ * Serves the puck at rest at x, on the centre row or the nearest clear spot along it (three steps
+ * either way: a paddle left on the spot takes two to get clear, and an obstacle a third), not in
+ * play: a paddle left on the spot would otherwise shove the puck the moment it appears, into a
+ * goal again and again.
  */
 const serve = (w: World, obs: Obstacle[], x: number): void => {
   const k = w.puck;
   const Y = H * w.size;
   w.live = false;
   [k.x, k.y, k.vx, k.vy] = [x, Y / 2, 0, 0];
-  for (const f of [0, -1, 1, -2, 2]) {
+  for (const f of [0, -1, 1, -2, 2, -3, 3]) {
     if (clear(w, obs, x, Y / 2 + f * SERVE_STEP * w.size)) {
       k.y = Y / 2 + f * SERVE_STEP * w.size;
       break;
@@ -304,7 +313,8 @@ const twirl = (w: World, obs: Obstacle[], dt: number): void => {
   const y = o.y + Math.sin(a) * r;
   // In a shark's belly it swims along: no jump from its rim to its centre.
   [k.vx, k.vy] = o.kind == 'shark' ? [o.vx, o.vy] : [(x - k.x) / dt, (y - k.y) / dt];
-  [k.x, k.y] = [x, y];
+  // A shark smaller than the puck swims lower than the puck may go: held inside the boards.
+  put(k, x, y, s);
   if (!gone) {
     return;
   }
@@ -358,9 +368,9 @@ export const createWorld = (arena: Arena = 'ice', size = 1, count = 7, seed = 0)
  * Spawn point for the n-th paddle of a team, spread over its half of a rink of that size: the
  * n-th spot of the grid below that no obstacle of obs covers (10 units clear).
  * Three columns of three, from the goal outward, 150 and 145 apart (a paddle wide, about); the
- * last column is 105 units short of the serve spot (W / 4 from the goal), more than
- * PUCK_R + PADDLE_R. The icebergs stand on cells of the same area (see CELLS in arena.ts), so a
- * spot under one is skipped; the last column is clear of the nearest penguin lane (x 720), of a
+ * last column is 230 units short of the serve spot (W / 4 from the goal), more than
+ * PUCK_R + PADDLE_R = 135. The icebergs stand on cells of the same area (see CELLS in arena.ts), so
+ * a spot under one is skipped; the last column is clear of the nearest penguin lane (x 905), of a
  * shark at the end of its swing and of a genie at the edge of its band. Past 9 spots the grid
  * repeats, shifted down by 60 units.
  * All of it is drawn on the base rink and scaled with the obstacles, so every clearance grows.
@@ -395,11 +405,11 @@ export const spawnPoint = (
  * way is pushed out gently, a unit clear: no kick, no damage, no bump. Paddles slide out of them
  * like out of any obstacle, in the sub-step.
  *
- * No tunnelling at 240 Hz: the puck moves at most 2400 / 240 = 10 units per step (< PUCK_R = 28
+ * No tunnelling at 240 Hz: the puck moves at most 2400 / 240 = 10 units per step (< PUCK_R = 60
  * against walls and posts), a paddle 7200 / 240 = 30, so the closing distance per step is at
- * most 40 < PUCK_R + PADDLE_R = 103: an overlap is always caught before the centres cross.
+ * most 40 < PUCK_R + PADDLE_R = 135: an overlap is always caught before the centres cross.
  * Penguins, sharks (zig-zag included) and genies (at their fastest, mid-glide) move under 1.6
- * units per step: puck to obstacle closes at most 11.6 < 40 + 28 (the smallest obstacle, a penguin
+ * units per step: puck to obstacle closes at most 11.6 < 40 + 60 (the smallest obstacle, a penguin
  * or a genie), paddle to obstacle 31.6 < 40 + 75. A caught puck moves with its whirlwind's turn.
  * On a bigger rink top speeds grow with the size, so the step runs in ceil(size) sub-steps, the
  * obstacles taken at fractional ticks: the distances per sub-step stay those above.

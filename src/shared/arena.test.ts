@@ -18,11 +18,11 @@ import type { Arena, Obstacle, Team } from './types';
 
 /** A paddle and a puck side by side: what a lane leaves to the centre line, a wall for paddles. */
 const FIT = 2 * PADDLE_R + 2 * PUCK_R;
-/** A paddle alone: what every gap between fixed things leaves on the ice, and at sea at rest. */
+/** A paddle alone: what every gap leaves on the ice and at sea, mid-swing too. */
 const PASS = 2 * PADDLE_R;
 /**
- * The puck alone, with room to spare: the width every gap keeps at sea, even mid-swing, and in the
- * desert, wherever the genies float.
+ * The puck alone, with room to spare: the width every gap keeps in the desert, wherever the genies
+ * float.
  */
 const SLIP = 2 * PUCK_R + 20;
 /** Every tick of a period, plus fractional ones. */
@@ -32,6 +32,27 @@ const ice = (t = 0): Obstacle[] => obstacles('ice', t);
 const sea = (t = 0): Obstacle[] => obstacles('sea', t);
 const desert = (t = 0): Obstacle[] => obstacles('desert', t);
 const dist = (o: Obstacle, x: number, y: number): number => Math.hypot(o.x - x, o.y - y);
+/** Distance from (x, y) to the segment from (ax, ay) to (bx, by). */
+const seg = (x: number, y: number, ax: number, ay: number, bx: number, by: number): number => {
+  const [dx, dy] = [bx - ax, by - ay];
+  const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(x - ax - u * dx, y - ay - u * dy);
+};
+/**
+ * How far a puck shot straight from the centre spot to any point of either goal mouth (21 of them
+ * each) passes the edge of an obstacle on a rink of that size: positive when it gets by.
+ */
+const shot = (o: Obstacle, size = 1): number => {
+  const [X, Y] = [W * size, H * size];
+  let worst = Infinity;
+  for (let k = 0; k <= 20; k++) {
+    for (const x of [0, X]) {
+      const y = Y / 2 + (k / 20 - 0.5) * GOAL * size;
+      worst = Math.min(worst, seg(o.x, o.y, X / 2, Y / 2, x, y) - o.r - PUCK_R);
+    }
+  }
+  return worst;
+};
 
 describe('obstacles', () => {
   it('none in the classic arena', () => {
@@ -53,7 +74,7 @@ describe('obstacles', () => {
     obs.slice(0, 4).forEach(o => {
       expect(o).toMatchObject({ vx: 0, vy: 0 });
       expect(o.r).toBeGreaterThanOrEqual(55);
-      expect(o.r).toBeLessThanOrEqual(75);
+      expect(o.r).toBeLessThanOrEqual(95);
       expect(ice(1777)).toContainEqual(o);
     });
     obs.slice(4).forEach(o => {
@@ -145,7 +166,7 @@ describe('obstacles', () => {
     }
     // At tick 0 a straight shot from the centre spot reaches any point of either mouth.
     for (const o of ice(0)) {
-      expect(Math.abs(o.y - H / 2)).toBeGreaterThan(o.r + PUCK_R + GOAL / 2);
+      expect(shot(o)).toBeGreaterThan(0);
     }
   });
 
@@ -278,10 +299,8 @@ describe('obstacles on a scaled rink', () => {
   it.each(['ice', 'sea', 'desert'] as Arena[])(
     'keeps clear of the serve spots, the spawn points and the goal mouths at every count and size (%s)',
     arena => {
-      // At sea a shark swinging out of its lane grazes the outer spawn column: never over a
-      // spawned paddle, and clear by the full margin at tick 0, when a round starts. In the desert
-      // the genies' band stops 6 units short of it.
-      const spare = { ice: 10, sea: 0, desert: 5 }[arena as string] ?? 0;
+      // Movers stay far from the spawn columns: the same margin as the icebergs.
+      const spare = 10;
       for (const rink of RINKS) {
         const { size } = rink;
         const [X, Y] = [W * size, H * size];
@@ -314,7 +333,7 @@ describe('obstacles on a scaled rink', () => {
             }
           }
           // A straight shot from the centre spot reaches any point of either mouth.
-          expect(Math.abs(o.y - Y / 2)).toBeGreaterThan(o.r + PUCK_R + (GOAL * size) / 2);
+          expect(shot(o, size)).toBeGreaterThan(0);
         }
       }
     },
@@ -505,7 +524,7 @@ describe('the sea arena', () => {
     }
   });
 
-  it('fits the puck alone in every gap at every tick, count and size: no obstacle traps it', () => {
+  it('fits a paddle in every gap at every tick, count and size, mid-swing too: no obstacle traps it', () => {
     for (const rink of ALL) {
       const X = W * rink.size;
       const Y = H * rink.size;
@@ -522,14 +541,14 @@ describe('the sea arena', () => {
             expect(Math.abs(X / 2 - o.x) - o.r).toBeGreaterThan(PASS);
           }
           for (const q of obs.slice(i + 1)) {
-            expect(dist(o, q.x, q.y) - o.r - q.r).toBeGreaterThan(SLIP);
+            expect(dist(o, q.x, q.y) - o.r - q.r).toBeGreaterThan(PASS);
           }
         });
       }
     }
   }, 20_000);
 
-  it('narrows a gap below a paddle only while two sharks swing toward each other', () => {
+  it('keeps a paddle through every gap at every instant of the swing, the puck with room to spare', () => {
     const [a, , b, , { r }] = sea(0);
     const lane = LANES[0];
     /** Every quarter tick of a period. */
@@ -537,45 +556,30 @@ describe('the sea arena', () => {
     let vortexToLane = Infinity;
     let laneToLane = Infinity;
     let toLine = Infinity;
-    let vortexTight = 0;
-    let laneTight = 0;
     for (const t of QUARTERS) {
       const [, , , , left, mid, right] = sea(t);
-      const vortex = Math.min(...[a, b].map(o => dist(o, left.x, left.y) - o.r - left.r));
-      const lanes = [left, right].map(o => dist(o, mid.x, mid.y) - o.r - mid.r);
-      vortexToLane = Math.min(vortexToLane, vortex);
+      vortexToLane = Math.min(
+        vortexToLane,
+        ...[a, b].map(o => dist(o, left.x, left.y) - o.r - left.r),
+      );
       toLine = Math.min(toLine, W / 2 - (left.x + left.r));
-      laneToLane = Math.min(laneToLane, ...lanes);
-      // A squeeze only on the side the shark swings to.
-      if (vortex < PASS) {
-        vortexTight++;
-        expect(left.x).toBeLessThan(lane);
-      }
-      lanes.forEach((g, k) => {
-        if (g < PASS) {
-          // Two sharks swinging toward each other.
-          laneTight++;
-          const o = [left, right][k];
-          expect(Math.sign(o.x - LANES[2 * k])).toBe(Math.sign(mid.x - o.x));
-          expect(Math.sign(mid.x - LANES[1])).toBe(Math.sign(o.x - mid.x));
-        }
-      });
+      laneToLane = Math.min(
+        laneToLane,
+        ...[left, right].map(o => dist(o, mid.x, mid.y) - o.r - mid.r),
+      );
     }
-    // Vortices to the nearest lane: on the 2.2:1 rink the vortices stay in front of their goal,
-    // a paddle passes even at the full outward swing.
+    // Vortices to the nearest lane: a paddle passes even at the full outward swing.
     expect(vortexToLane).toBeGreaterThan(PASS);
     expect(vortexToLane).toBeGreaterThanOrEqual(
       lane - ZA - r - Math.max(a.x + a.r, b.x + b.r) - 1e-9,
     );
-    expect(vortexTight).toBe(0);
     // The pair's lanes to the centre line, a wall for paddles: a paddle at the full inward swing.
     expect(toLine).toBeCloseTo(W / 2 - (lane + ZA + r), 6);
     expect(toLine).toBeGreaterThan(PASS);
-    // Lane to lane: down to about 129, under 1/16 of the period.
-    expect(laneToLane).toBeLessThan(PASS);
-    expect(laneToLane).toBeGreaterThan(125);
-    expect(laneTight / QUARTERS.length).toBeLessThan(1 / 16);
-    // The puck alone, always.
+    // Lane to lane: the sharks are never level at the full swing toward each other, so the least
+    // gap (about 178) is more than the lanes less two swings leave.
+    expect(laneToLane).toBeGreaterThan(PASS);
+    // The puck alone, with room to spare.
     expect(Math.min(vortexToLane, toLine, laneToLane)).toBeGreaterThan(SLIP);
   });
 
@@ -744,13 +748,13 @@ describe('icebergs (vortices) across the width', () => {
     .concat(1, 2 ** 32 - 1);
   /** The cells a fixed obstacle may stand on, size 1, in front of the left goal, top half. */
   const CELLS = [
-    [225, 225],
-    [300, 225],
-    [375, 225],
-    [450, 225],
-    [300, 300],
-    [375, 300],
-    [450, 300],
+    [400, 250],
+    [440, 250],
+    [480, 250],
+    [520, 250],
+    [440, 270],
+    [480, 270],
+    [520, 270],
   ];
   /** Whether a fixed obstacle stands in the bottom half. */
   const down = (o: Obstacle, size: number) => o.y > (H * size) / 2;
@@ -759,13 +763,6 @@ describe('icebergs (vortices) across the width', () => {
     [o.x < (W * size) / 2 ? o.x : W * size - o.x, down(o, size) ? H * size - o.y : o.y].map(
       v => Math.round((v / size) * 1e6) / 1e6,
     );
-  /** Distance from (x, y) to the segment from (ax, ay) to (bx, by). */
-  const seg = (x: number, y: number, ax: number, ay: number, bx: number, by: number): number => {
-    const [dx, dy] = [bx - ax, by - ay];
-    const u = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
-    return Math.hypot(x - ax - u * dx, y - ay - u * dy);
-  };
-
   it('keeps the fixed layout for seed 0, and the penguins and sharks whatever the seed', () => {
     for (const arena of ['ice', 'sea', 'desert'] as Arena[]) {
       for (const { size, count } of ALL) {
@@ -775,7 +772,7 @@ describe('icebergs (vortices) across the width', () => {
         obstacles(arena, 0, 1, 7, 0)
           .slice(0, 4)
           .map(o => o.y),
-      ).toEqual([270, 270, 870, 870]);
+      ).toEqual([262, 262, 863, 863]);
       for (const seed of SEEDS.slice(0, 50)) {
         for (const t of [0, 333.5, 1500]) {
           const a = obstacles(arena, t, 1, 7);
@@ -903,8 +900,7 @@ describe('icebergs (vortices) across the width', () => {
           }
         }
         // Top and bottom pairs, and every fixed obstacle to every mover over a period: a paddle on
-        // the ice, the puck alone at sea and in the desert (see the sea's squeeze, the genies'
-        // float).
+        // the ice and at sea, the puck alone in the desert (see the genies' float).
         for (const seed of SEEDS.slice(0, 100)) {
           for (let t = 0; t < PERIOD; t += 16) {
             const obs = obstacles(arena, t, size, count, seed);
@@ -913,7 +909,7 @@ describe('icebergs (vortices) across the width', () => {
                 if (q != o) {
                   see(
                     'gaps',
-                    dist(o, q.x, q.y) - o.r - q.r - (fixed(q) || arena == 'ice' ? PASS : SLIP),
+                    dist(o, q.x, q.y) - o.r - q.r - (arena == 'desert' && !fixed(q) ? SLIP : PASS),
                   );
                 }
               }
@@ -928,21 +924,16 @@ describe('icebergs (vortices) across the width', () => {
     20_000,
   );
 
-  it('squeezes a vortex and a shark under a paddle for 1/4 of the period at most', () => {
+  it('never squeezes a vortex and a shark under a paddle, at any cell and seed', () => {
     const FULL = [...Array(PERIOD).keys()];
     for (const seed of [0, ...SEEDS.slice(0, 20)]) {
       const [a, , b] = obstacles('sea', 0, 1, 7, seed);
-      let tight = 0;
       let low = Infinity;
       for (const t of FULL) {
         const left = obstacles('sea', t, 1, 7, seed)[4];
-        const gap = Math.min(...[a, b].map(o => dist(o, left.x, left.y) - o.r - left.r));
-        low = Math.min(low, gap);
-        tight += +(gap < PASS);
+        low = Math.min(low, ...[a, b].map(o => dist(o, left.x, left.y) - o.r - left.r));
       }
-      // 84 at the worst cell (x 450); the puck needs 2 · PUCK_R + 20.
-      expect(low).toBeGreaterThan(83.9);
-      expect(tight / FULL.length).toBeLessThan(1 / 4);
+      expect(low).toBeGreaterThan(PASS);
     }
   });
 });

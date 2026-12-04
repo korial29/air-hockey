@@ -42,34 +42,6 @@ export const fit = (w: number, h: number): [Frame, number] => {
 };
 
 /**
- * Smallest drawn radius of the puck and of a paddle, in CSS px. A big rink on a small canvas
- * (8 players on a phone) would draw them at 2 to 4 px; they are drawn bigger, around their true
- * position, while the physics keeps PUCK_R and PADDLE_R.
- */
-export const MIN_PUCK_PX = 7;
-export const MIN_PADDLE_PX = 11;
-
-/** Radius r in world units, raised to min CSS px on screen; px is CSS px per world unit. */
-export const drawnR = (r: number, min: number, px: number): number => Math.max(r, min / px);
-
-/**
- * Client (CSS px) coordinates → world units, given the canvas bounding rect, the rink size factor
- * and the frame: the rink always fills the same part of the canvas, W · size × H · size world
- * units. Measured from the rink's top left corner: the HUD bands give negative coordinates, or
- * coordinates past the rink.
- */
-export const toField = (
-  cx: number,
-  cy: number,
-  r: { left: number; top: number; width: number; height: number },
-  size = 1,
-  { x, y, w, h }: Frame = TALL,
-): [number, number] => [
-  (((cx - r.left) * w) / r.width - x) * size,
-  (((cy - r.top) * h) / r.height - y) * size,
-];
-
-/**
  * Positions of b, moved back toward a by (1 - f); the puck velocity is b's.
  * Paddles new in b stay where b has them.
  */

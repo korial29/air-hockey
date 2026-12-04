@@ -7,7 +7,11 @@ export const H = 1125;
 /** Height of each goal mouth, centred on H / 2. */
 export const GOAL = 380;
 
-export const PUCK_R = 28;
+/**
+ * A real puck: about 0.8 of a mallet across, as on a real table (was 28, a third of that, which
+ * looked like a pea in the 3D view).
+ */
+export const PUCK_R = 60;
 /**
  * Radius of the crease, the half-disc in front of each goal, centred on its mouth: only one
  * defender in it stops the puck (see solid in physics.ts).

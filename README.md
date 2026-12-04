@@ -8,34 +8,32 @@
 [![license](https://img.shields.io/npm/l/air-hockey.svg)](LICENSE)
 [![play the demo](https://img.shields.io/badge/demo-play%20now-ff6b35)](https://korial29.github.io/air-hockey/)
 
-A multiplayer air hockey game for the browser, written in TypeScript with no game library and no runtime dependency. Players join with a name, get a colour of their own, and play in teams through three scenes, one per round: an ice rink with icebergs and sliding penguins, the sea with vortices and sharks, and an Arabian Nights desert with whirlwinds and genies. Every hit, bounce, goal and spell has its sound, synthesised in the browser, over the ambience of the scene (wind on the ice, waves at sea, desert wind), with a crowd that cheers your goals and a fanfare for the podium.
+**▶ Play it now: https://korial29.github.io/air-hockey/**
+
+Open it in two or more tabs of the same browser, pick a name in each, and play, or pick some bots and play alone. Add `?goals=2` to the first tab's URL for short rounds.
+
+A multiplayer air hockey game for the browser, written in TypeScript with no game library and no runtime dependency. Players join with a name, get a colour of their own, and play in teams in 3D, each from behind their own goal, through three scenes, one per round: an ice rink with icebergs and sliding penguins, the sea with vortices and sharks, and an Arabian Nights desert with whirlwinds and genies. Every hit, bounce, goal and spell has its sound, synthesised in the browser, over the ambience of the scene (wind on the ice, waves at sea, desert wind), with a crowd that cheers your goals and a fanfare for the podium.
 
 Up to 16 players. Past 4, each round turns into a tournament: the players are dealt to tables of at most 4, played side by side, and the team that wins the most tables wins the round. Every table plays on the same big rink, and the client compensates for network lag.
 
-![Air hockey on the ice: four players, icebergs, penguins, the puck hitting an iceberg](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-ice.png)
+![On the ice, seen from behind the own goal: the red mallet in front, the hockey puck and three players down the table, icebergs, the opponents' red net far up](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-ice.jpg)
 
-![Round 2 at sea: vortices, sharks and the gold doubloon puck](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-sea.png)
+![Round 2 at sea: rippling water inside a ship's rail, a vortex of foam, a shark by the centre rope, the gold doubloon puck](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-sea.jpg)
 
-![Round 3 in the desert: whirlwinds, genies, the ruby puck and a zellige star](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-desert.png)
+![Round 3 in the desert: matt sand inside sandstone boards, a whirlwind of sand, a genie by the zellige star](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-desert.jpg)
 
 ## Framework-agnostic, light to add
 
-`airHockey()` mounts the game into any element, inside its own Shadow DOM: React, Vue, Angular, Svelte or a plain page, nothing leaks in or out. Everything is drawn on one canvas and every sound is synthesised with Web Audio: no images, fonts, audio files or other assets to serve.
+`airHockey()` mounts the game into any element, inside its own Shadow DOM: React, Vue, Angular, Svelte or a plain page, nothing leaks in or out. The tables are drawn in 3D with WebGL2, by hand (no 3D library), and every sound is synthesised with Web Audio: no images, models, fonts, audio files or other assets to serve. A browser without WebGL2 gets a message instead of the game.
 
 | Entry | What it is | Size (gzip) |
 | --- | --- | --- |
-| `air-hockey` | The game client: rendering, input, prediction, sound | ~18.6 KB |
-| `air-hockey/local` | Same-browser multiplayer, no server | ~6.9 KB |
+| `air-hockey` | The game client: 3D rendering, input, prediction, sound | ~23.4 KB |
+| `air-hockey/local` | Same-browser multiplayer, no server | ~8.3 KB |
 | `air-hockey/server` | Node WebSocket server (needs `ws`) | Node only |
 | `air-hockey/room` | One game, for any transport you already have (Socket.io…) | Node only |
 
-The budgets (20 KB and 9 KB) are checked in CI on every pull request.
-
-## Live demo
-
-https://korial29.github.io/air-hockey/
-
-Open the page in two or more tabs of the same browser, pick a name in each, and play. Add `?goals=2` to the first tab's URL for short rounds.
+The budgets (24 KB and 9 KB) are checked in CI on every pull request.
 
 ---
 
@@ -251,6 +249,8 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 
 ## How a match plays
 
+- **In 3D, from your end of the table**: each player stands behind their own goal and looks down the table at the opponents' goal, the way a real table is played. The mallet goes where the pointer points on the table.
+- **A real-size puck**: about 0.8 of a mallet across, as on a real table (radius 60 for a mallet of 75).
 - **Teams**: players are spread left and right as they join, each with a paddle in their half. Up to 16 players.
 - **Tables of 4**: past 4 players, every round deals the players again, each team shuffled, to as few tables of at most 4 as it takes, both teams at each (5 → 3 + 2, 6 → 3 + 3, 8 → 4 + 4, 9 → 3 + 3 + 3, 16 → four of 4). The tables play at the same time, each on its own rink; a table that has a winner waits for the others, their scores on screen. The team that won the most tables wins the round; on a tie, the one that scored the most goals at all tables; then the first to win a table. Three rounds, one per scene, all played, and one podium for everyone. A player who joins mid-round sits at the smallest table until the next deal; one whose table loses a whole side gives it to the other side.
 - **One rink for everyone**: 2.2:1 (`W` 2500 by `H` 1125, the 16:9 it was made wider), ×2 on each side (`MAX_SIZE`), whatever the players at the table, so there is room to play. Until 1.1 it grew with the players, from ×1 up to 3 of them.
@@ -267,11 +267,12 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 ## Features
 
 - [x] Multiplayer over WebSocket, or between tabs of one browser with no server
-- [x] Unique colour per player, name above the paddle, team rosters
+- [x] 3D tables in WebGL2, written by hand (no 3D library): first-person view from behind your goal, reflections on ice and water, a real-size puck
+- [x] Unique colour per player, names over the other players' mallets, team rosters
 - [x] Teams, 3-round matches (one scene each), individual points ranking, podium screen
 - [x] Tournaments: tables of 4 in parallel, one ranking
 - [x] One goalie per crease: no wall of defenders in front of a goal
-- [x] Three scenes taking turns, each with its own play: ice (icebergs, sliding penguins), sea (vortices that swallow the puck, zig-zagging sharks that spit it out, wooden goals), Arabian Nights desert (whirlwinds that catch and fling the puck, wandering genies whose lightning paralyses the shooter, Moorish arches)
+- [x] Three scenes taking turns, each with its own play: ice (icebergs, sliding penguins), sea (rippling water, vortices that swallow the puck, zig-zagging sharks that spit it out, a ship's rail and a rope net), Arabian Nights desert (blowing sand, whirlwinds that catch and fling the puck, wandering genies whose lightning paralyses the shooter, sandstone boards with zellige)
 - [x] Breakable obstacles with respawn and ghost
 - [x] One big, wide rink for every table, at most 3 obstacles, none from 8 players
 - [x] Client-side prediction: your paddle and the puck react at once
@@ -283,6 +284,14 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 - [x] Shadow DOM, zero runtime dependencies, size-gated in CI
 
 ---
+
+## Upgrading to 2.0
+
+2.0 changes nothing in the API you call, but:
+
+- **The game is 3D only** and needs WebGL2 (every current browser has it). Without it, the game shows a message instead of the rink. The flat 2D view is gone.
+- **The puck is real-size** (`PUCK_R` 60, was 28), so the obstacles of every scene were moved, grown and spaced to keep every gap playable. Whirlwinds turn 2 times a second (was 2.5).
+- **The client weighs 23.4 KB gzip** (was about 20 KB).
 
 ## Upgrading from 0.x
 
@@ -308,7 +317,7 @@ npm run build        # dist/: client, local, server, types
 npm run size         # gzip budgets
 ```
 
-The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=`, `?rounds=` and `?arena=` (for example `desert`, or `ice,sea`) from its URL, which makes testing several players in several tabs quick.
+The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=`, `?rounds=`, `?bots=` and `?arena=` (for example `desert`, or `ice,sea`) from its URL, which makes testing several players in several tabs quick.
 
 Pull requests need one release label (`release:major`, `release:minor`, `release:patch` or `release:skip`); merging one into `master` publishes the matching npm release. See [`.github/CI.md`](.github/CI.md).
 

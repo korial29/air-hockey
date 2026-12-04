@@ -177,7 +177,7 @@ describe('createWorld', () => {
       1 +
       [...Array(200).keys()].find(s => {
         const o = obstacles('ice', 0, 1, 7, s + 1)[2];
-        return o.y < H / 2 && o.x <= 300;
+        return o.y < H / 2 && o.x <= 400;
       })!;
     const [, , berg] = obstacles('ice', 0, 1, 7, seed);
     expect(obstacles('ice', 0)[2].y - berg.y).toBeGreaterThan(berg.r + PUCK_R + 10);
@@ -673,7 +673,7 @@ describe('ice arena', () => {
     const [berg] = obs(createWorld());
     // Aimed just past the far side of the iceberg: the paddle goes around it.
     const p = paddle(0, berg.x - 200, berg.y);
-    p.tx = berg.x + 160;
+    p.tx = berg.x + 200;
     p.ty = berg.y + 20;
     const w = ice(W / 2, H - 100, 0, 0, [p]);
     run(w, 240, () => expect(overlap(w)).toBeLessThan(1e-6));
@@ -882,11 +882,13 @@ describe('a rink of size 2', () => {
   });
 
   it('scores in the scaled goal mouths and serves on the scaled spots', () => {
-    // Within the size-2 mouth, outside the base one.
-    const w = big(X - 200, Y / 2 + GOAL * 0.9, 2000, 0);
+    // Within the size-2 mouth (clear of its posts), outside the base one.
+    const off = GOAL - PUCK_R - 10;
+    expect(off).toBeGreaterThan(GOAL / 2);
+    const w = big(X - 200, Y / 2 + off, 2000, 0);
     expect(run(w, 60)).toBe(0);
     expect(w.puck).toEqual({ x: (3 * X) / 4, y: Y / 2, vx: 0, vy: 0 });
-    const v = big(200, Y / 2 - GOAL * 0.9, -2000, 0);
+    const v = big(200, Y / 2 - off, -2000, 0);
     expect(run(v, 60)).toBe(1);
     expect(w.live || v.live).toBe(false);
     expect(v.puck).toEqual({ x: X / 4, y: Y / 2, vx: 0, vy: 0 });
@@ -941,7 +943,7 @@ describe('a rink of size 2', () => {
     const w = big(0, 0, 300, 0, [], 'ice');
     const [berg] = obstacles('ice', 0, S, 7);
     Object.assign(w.puck, { x: berg.x - berg.r - PUCK_R - 30, y: berg.y });
-    expect(berg).toMatchObject({ x: 900, y: 540, r: 144 });
+    expect(berg).toMatchObject({ x: 890, y: 524, r: 180 });
     let after = 0;
     run(w, 60, () => {
       if (w.bumps.length && !after) {
@@ -1111,8 +1113,11 @@ describe('breakable obstacles', () => {
       w.tick = MID;
       const [x, y] = [W / 2 + dx * 150, H / 2 + dy * 150];
       Object.assign(w.puck, { x, y, vx: -dx * 800, vy: -dy * 800 });
+      // The first bump only: bounced back, the puck may reach the next penguin before the end.
+      let first = true;
       run(w, 60, () => {
-        if (w.bumps.length) {
+        if (w.bumps.length && first) {
+          first = false;
           // Bounced back with the kick, at least.
           expect(w.bumps).toEqual([5]);
           expect(w.puck.vx * -dx + w.puck.vy * -dy).toBeLessThan(0);
@@ -1138,7 +1143,7 @@ describe('breakable obstacles', () => {
       [p.tx, p.ty] = [berg.x + 30, berg.y];
       w.paddles = [p];
       // Across the iceberg's left side, clear of the paddle that comes from its right.
-      Object.assign(w.puck, { x: berg.x - 90, y: berg.y - 150, vx: 0, vy: 1200 });
+      Object.assign(w.puck, { x: berg.x - 120, y: berg.y - 150, vx: 0, vy: 1200 });
       run(w, 60, () => expect(w.bumps).toEqual([]));
       expect([p.x, p.y]).toEqual([p.tx, p.ty]);
       expect(w.puck.vx).toBe(0);
@@ -1265,7 +1270,7 @@ describe('sea arena', () => {
       [vortex, 0],
       [mirror, 1],
     ] as const) {
-      const p = paddle(0, 300, 300);
+      const p = paddle(0, 300, 560);
       const q = paddle(1, W - 300, H - 300, 2);
       const w = sea(o.x + (i ? 1 : -1) * (o.r + PUCK_R + 30), o.y, i ? -300 : 300, 0, [p, q]);
       for (let n = 0; n < 60 && w.held < 0; n++) {
@@ -1567,7 +1572,8 @@ describe('desert arena', () => {
       expect(Math.abs(k.vx * nx + k.vy * ny)).toBeLessThan(FLING * 0.1);
       expect((nx * k.vy - ny * k.vx) * swirl(o)).toBeGreaterThan(0);
       // Then away from it, not caught again.
-      run(w, 20, () => expect(w.held).toBe(-1));
+      // (Along its circle at first: the distance grows with the square of the way gone.)
+      run(w, 30, () => expect(w.held).toBe(-1));
       expect(Math.hypot(k.x - o.x, k.y - o.y)).toBeGreaterThan(o.r + PUCK_R + 50);
     }
   });
