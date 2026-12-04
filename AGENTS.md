@@ -17,7 +17,7 @@ Read this file before any change. It records the rules agreed while building the
 | `src/server/` | Node `ws` adapter (`air-hockey/server`) and its CLI |
 | `src/room/` | `Room` alone (`air-hockey/room`), for hosts with their own transport: never import `ws` from it |
 | `src/local/` | Same-browser multiplayer over BroadcastChannel (`air-hockey/local`) |
-| `src/client/` | `airHockey()` API (`index.ts`), local prediction (`predict.ts`), drawing (`render.ts`), helpers (`util.ts`) |
+| `src/client/` | `airHockey()` API (`index.ts`), local prediction (`predict.ts`), the 3D view (`three.ts`, WebGL2) and its eyes (`camera.ts`), the HUD and the rink surfaces (`render.ts`), helpers (`util.ts`) |
 | `demo/` | Demo page, deployed to gh-pages on every merge to `master` |
 | `docs/` | README screenshots |
 
@@ -38,8 +38,8 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 
 ## Size comes first
 
-- Budgets, gated in CI by `npm run size`: `dist/index.js` ≤ 20 KB gzip, `dist/local.js` ≤ 9 KB. Raise one only when the user agrees (last raised: local from 8 KB for the bots; before that, for the obstacle grid, client from 15.5 KB and local from 6.5 KB).
-- No game library, no runtime dependency, no images, fonts or assets: everything is drawn on one canvas.
+- Budgets, gated in CI by `npm run size`: `dist/index.js` ≤ 24 KB gzip, `dist/local.js` ≤ 9 KB. Raise one only when the user agrees (last raised: client from 20 KB for the 3D view; before that, local from 8 KB for the bots; for the obstacle grid, client from 15.5 KB and local from 6.5 KB).
+- No game library, no 3D library, no runtime dependency, no images, models, fonts or assets: the tables are built from boxes, cylinders and spheres in `three.ts`, the rink surfaces painted on a canvas.
 - WebAssembly and Workers were ruled out for the game itself: the physics is a few circles.
 - Browser bundles are built separately (client and local) and fully minified.
 - Prefer plain functions and closures; reuse the drawing helpers (`fill`, `ball`, `shadow`, `line`…) before adding new ones.
@@ -60,10 +60,12 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 - Fixed step at 240 Hz, `ceil(size)` sub-steps on a bigger rink. Document the no-tunnelling arithmetic (per-step closing distance < contact distance) next to any speed or radius change.
 - **Mirror symmetry**: obstacle layouts, motions and whirlwind senses mirror across the centre line; a centre mover may cross the line or wander on its own if it is fair over time.
 - **Thumb-sized paddles**: `PADDLE_R` 75 (was 44), the user's call for phones: Ø 52 CSS px on an iPhone on its side (844 × 390), 48 on an 800 × 360 Android. A goalie covers 40 % of the mouth. Bot matches scored about as often as with 44 (within 25 % per scene).
-- **Guarantees on ice**, at every size, count and seed: every gap fits a paddle (150 units; a paddle and a puck, 206, no longer fit with thumb-sized paddles), a side lane to the centre line (a wall for paddles) fits a paddle and a puck, serve spots, centre spot and spawn points stay clear, straight shots from the centre spot reach every point of either goal mouth.
-- **Sea and desert**: the user chose a visible shark zig-zag and wandering genies over the paddle rule; there, only the puck alone must always fit (2 · PUCK_R + 20), and serve spots and spawn points stay clear. Fixed obstacles keep the ice guarantees.
+- **Real-size puck**: `PUCK_R` 60 (was 28, the user's call: it looked like a pea in the 3D view). The obstacles were redesigned for it, the geometry changed rather than the guarantees: iceberg, vortex and whirlwind r 90 and 80 (were 72 and 62), on cells x 400–520, y 250–270 (were 225–450 × 225–300); penguin, shark, genie lanes 345 off the centre line (were 280), sharks r 45 (was 44), zig-zag `ZA` 70. Only the goal-mouth rule is stated differently (below).
+- **Guarantees on ice**, at every size, count and seed: every gap fits a paddle (150 units), a side lane to the centre line (a wall for paddles) fits a paddle and a puck side by side (270; the lanes leave 305), serve spots, centre spot and spawn points stay clear, straight shots from the centre spot reach every point of either goal mouth. The last one is the straight shot itself (a puck-wide corridor from the centre spot to each of 21 points of each mouth stays free of every cell), no longer the stricter strip of the mouth's height: with a puck of 60 no iceberg that fills its cell could keep that clear and still leave a paddle between it and the board.
+- **Sea**: the paddle rule holds there too now, at every tick, the full swing included: vortices to the nearest lane ≥ 180, lane to lane ≥ 177, the pair's lanes to the centre line ≥ 230 (it used to drop below a paddle, down to 84, while two sharks swung by). The wider lanes bought that; the shark zig-zag is as visible as before (±70). A shark is smaller than the puck, so a held puck is kept inside the boards (`twirl`).
+- **Desert**: the user chose wandering genies over the paddle rule; there, only the puck alone must always fit (2 · PUCK_R + 20 = 140; the genies leave 214 lane to lane), and serve spots and spawn points stay clear. A side genie keeps a paddle and a puck to the centre line (275). Fixed obstacles keep the ice guarantees.
 - **A served puck is not live**: obstacles let it through until a paddle touches it, so no obstacle starts a round or scores alone.
-- **Serve on a free spot**: after a goal the puck goes to the first spot of its side, 160 units apart, that no paddle or obstacle crowds. Never push paddles off a served puck: they rush back and strike it.
+- **Serve on a free spot**: after a goal the puck goes to the first spot of its side, 160 units apart (the spot, then up to three steps either way), that no paddle or obstacle crowds. Never push paddles off a served puck: they rush back and strike it.
 - A paddle squeezed against a board by a mover slips to its far side rather than getting stuck.
 
 ## Gameplay rules (agreed with the user)
@@ -82,7 +84,7 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 | Scenes | One per round, in turn, each with its own play: ice (icebergs, sliding penguins), sea (vortices, zig-zag sharks), desert (whirlwinds, wandering genies). `classic` is an empty rink. |
 | Vortices | Suck the puck under for 0.6 to 1.4 s (a random draw), then let it up at rest on a random spot clear of paddles and obstacles, at least 300 units from the goal lines, mirrored for a vortex right of the centre line. The client draws a splash there and pops the puck back to its size (`RISE`, 700 ms). |
 | Sharks | Eat the puck, keep it 0.6 s while swimming on, then spit it from their rim in a direction drawn from the seed, never at a player: aimed at the shooter, two players could send it back and forth through the shark. Never shot out. |
-| Whirlwinds | Catch the puck, turn it in their eye out of every paddle's reach for 0.6 to 1.4 s (a random draw), then fling it from the rim in a random direction. Each catch is a hit. |
+| Whirlwinds | Catch the puck, turn it in their eye out of every paddle's reach for 0.6 to 1.4 s (a random draw), then fling it from the rim in a random direction. Each catch is a hit. Two turns a second (`TURNS`, was 2.5) and sinking at `SINK` 1400 units/s (was 600): at the rim of an r 90 whirlwind the puck would otherwise go past `PUCK_MAX_SPEED`, and the longer way to a puck-sized eye (r 30) would leave it deep in the eye for under 70 % of the shortest hold. |
 | Genies | Float at random in a fixed band: along their lane, up to 30 units off it, between waypoints drawn from the round's seed. Never shot out. A hit makes the puck vanish, served again on the serve spot of the shooter's opponents, and the host's spell freezes the genie and its victim, the last toucher, for 5 s (`STUN`; `ObstacleState.cast`, `victim`, `lag` on the wire): the victim stays put but solid, a bolt joins them all along, a draining ring and a countdown on the victim; then the genie floats on from where it stood (its route `lag` ticks behind). One victim at a time: a casting genie is a plain bumper. The centre spot would not do: the centre genie floats over it. |
 | Fixed obstacles | Each game and round, each one on a random cell of a 7-cell grid in front of its goal (`CELLS`, every cell keeps every guarantee); the two of a pair in opposite halves, the two of a side too; another cell at each respawn (`times`); break after 3 hits. Spawn points under one are skipped. |
 | Movers | Penguins are shot out on the first hit; sharks and genies never. |
@@ -91,10 +93,13 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 
 ## Drawing
 
-- Canvas 2D in a Shadow DOM; nothing leaks into the host page.
-- Game info lives in the bands above and below the rink, never over the play area (the countdown and goal flash are the exceptions). On a phone on its side (`WIDE` frame, chosen by the CSS aspect) the bands go beside the rink; the round messages then sit over the rink on a dark pill.
-- Fonts never under 12 CSS px; puck drawn at least 7 CSS px in radius, paddles 11 px (on a big rink: a size-1 rink draws them bigger), whatever the rink size. Physics is unchanged by these minimums.
-- The static rink is painted once per scene, size and canvas size into an offscreen canvas; only light overlays animate. Target 60 fps with 16 players.
+- **3D only**, the user's call (the flat view is gone): WebGL2 by hand on a canvas, under a 2D canvas that carries the HUD, the names and the round messages, both in a Shadow DOM; nothing leaks into the host page. Without WebGL2 the game shows a message instead, and ignores the pointer.
+- **First person**: each player sees the table from behind their own goal (`camera.ts`), eyes 1000 units up and 200 behind the line (1 unit ≈ 1 mm of a real table), the opponents' goal far up the screen. The own goal and its net are not drawn: they would stand in the player's face. The pointer is the point of the rink under it, 35 units up (`unproject`); `camera.test.ts` holds the round trip.
+- Seen down its length the table is a narrow trapezoid on a landscape screen: it is drawn up to 1.35 × wider than true where the width allows (the user's call); the pointer follows.
+- The table fills the canvas between the round label and the bottom band (on `WIDE`, the full height); game info lives in the bands, never over the play area (the countdown and goal flash are the exceptions). On a phone on its side the bands go beside the rink.
+- Each scene its table (`THEMES` in `three.ts`): glossy ice with snow, rippling water with a ship's rail and rope net, matt sand with sandstone boards and blowing sand, the dark classic table. The rink surface is painted flat once per scene (`surface` in `render.ts`) and laid on the table; reflections show through ice and water.
+- Puck and mallets are drawn at their true radii (`PUCK_R`, `PADDLE_R`): no minimum size any more. Names float over the other players' mallets, never over the own one.
+- Fonts never under 12 CSS px. Target 60 fps with 16 players.
 - Check every screen at 343 px wide (phone), at 844 × 390 (a phone on its side, the way it is played) and on dark text against light ground (names on sand and ice).
 
 ## Tests
@@ -103,7 +108,7 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 - Long sweeps (angles, seeds, ticks) must stay fast on CI (it is slower than a laptop): stop a run once its checks are done, and give a sweep an explicit timeout.
 - Do not hard-code timings or rates that depend on the machine; tolerances must hold on a loaded runner.
 - Keep the scrambled-game invariants on every scene: no overlap beyond 0.1, no stuck or pinned puck, no NaN, puck inside the rink or a goal slot.
-- Visual work: render the built client with a fake socket in headless Chromium, look at the screenshot, then report.
+- Visual work: play the demo (`?arena=ice|sea|desert&bots=3`) in Chromium with WebGL2, look at a screenshot of each scene from both ends of the table, then report. Client tests fake the 3D view (`./three`) and check what it is given.
 
 ## Git, PRs and releases
 
@@ -118,7 +123,7 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 ## Working with several agents
 
 - Write the shared contract first (types, signatures, constants) and commit it.
-- Give each agent its own worktree from that commit and a clear file ownership (for example rules: `src/shared`, `src/server`, `src/local`, `predict.ts`; drawing: `render.ts`, `util.ts`, drawing in `index.ts`, `demo/`).
+- Give each agent its own worktree from that commit and a clear file ownership (for example rules: `src/shared`, `src/server`, `src/local`, `predict.ts`; drawing: `three.ts`, `camera.ts`, `render.ts`, `util.ts`, drawing in `index.ts`, `demo/`).
 - Merge by hand: fast-forward one branch, cherry-pick the other, resolve, run every check, then look at the result in a screenshot.
 - Check the seams between agents (for example the turning sense of a whirlwind in physics and in the drawing).
 

@@ -1,32 +1,33 @@
 // The ice arena: four fixed icebergs and three penguins sliding on their belly, board to board.
-// Paddles are thumb-sized (PADDLE_R 75, for phones), so every gap fits a paddle (2 · PADDLE_R =
-// 150), edge to edge: icebergs to the boards ≥ 153, icebergs to the nearest penguin lane 158, lane
-// to lane 200; the pair's lanes to the centre line, a wall for paddles, 240: a paddle and a puck
-// side by side (206). So a paddle can always get through and nothing gets trapped. Penguins touch the boards at the ends of their lane: what they catch
+// The puck is real-size (PUCK_R 60) and paddles thumb-sized (PADDLE_R 75, for phones), so every
+// gap fits a paddle (2 · PADDLE_R = 150), edge to edge: icebergs to the boards ≥ 160, icebergs to
+// the nearest penguin lane ≥ 255, lane to lane 265; the pair's lanes to the centre line, a wall
+// for paddles, 305: a paddle and a puck side by side (270). So a paddle can always get through and
+// nothing gets trapped. Penguins touch the boards at the ends of their lane: what they catch
 // there slides out sideways. A straight shot from the centre spot reaches every point of either
-// goal mouth without meeting an iceberg.
+// goal mouth without meeting an iceberg (and no iceberg is within 300 of a goal line).
 // Each game and round the icebergs (vortices, whirlwinds) take a new place, drawn from the round's
 // seed (see obstacles): each one on a cell of the grid in front of its goal (CELLS), the two of a
 // pair in opposite halves (one top, one bottom: neither team gets both), the two of a side too.
-// Every cell keeps every guarantee above for the biggest radius (r 72, size 1): ≥ 153 to the
-// boards and the goal line, ≥ 100 from any straight shot from the centre spot into a goal mouth,
-// ≥ 200 from the serve and centre spots, clear of the crease, and x ≤ 450, so the gaps to the
-// lanes stay as above. Halves 525 apart at least. Spawn points under one are skipped (see
-// spawnPoint in physics.ts).
+// Every cell keeps every guarantee above for the biggest radius (r 90, size 1): ≥ 160 to the
+// boards, x - r ≥ 310 from the goal line, ≥ 17 between the edge of the puck and an iceberg on any
+// straight shot from the centre spot into a goal mouth, ≥ 160 from the serve and centre spots,
+// and x ≤ 520, so the gaps to the lanes stay as above and a puck can always be served beside a
+// paddle left on its spot (see serve in physics.ts). The two of a side stand 585 apart at least.
+// Spawn points under one are skipped (see spawnPoint in physics.ts).
 // The sea arena (sea and pirates) is the same layout, slot for slot: vortices where the icebergs
 // are, same size, and big sharks (SR, wider than a penguin) in the penguin lanes, swimming board
 // to board in the same period and zig-zagging across their lane: a triangle wave of ZA units
-// either side, ZN back-and-forths per crossing, on the lane at the boards and at mid-height. The
-// swing is wide on purpose, so the sea drops the paddle rule while a shark swings by: vortices to
-// the nearest lane narrow down to 84 at the worst draw of the vortices' y (for 1/8 to 1/5 of the
-// period, with the draw), lane to lane down to 129 (about 1/20 of it); the pair's lanes to the
-// centre line keep a paddle (166).
-// The puck alone always fits (every gap ≥ 78 > 2 · PUCK_R + 20), so no obstacle traps it, and a
-// paddle caught in a squeeze is pushed out like anywhere else; cornered where a board meets the
-// centre line, it slips past the shark (see out in physics.ts). The serve spots stay ≥ 101 clear,
-// as on the ice. A swing grazes the outer spawn column, never over a spawned paddle; at tick 0,
-// when a round starts, every spawn point is clear by the full margin. SR and ZA are as big as
-// the serve spots and the centre-line gap allow together: SR + ZA = 114.
+// either side, ZN back-and-forths per crossing, on the lane at the boards and at mid-height.
+// Sharks and vortices never leave a paddle without room, even at the full swing: vortices to the
+// nearest lane ≥ 180, lane to lane ≥ 177 (two sharks are never level at the full swing toward each
+// other), the pair's lanes to the centre line ≥ 230. So every gap fits a paddle, the puck with
+// room to spare (2 · PUCK_R + 20 = 140), and a paddle cornered where a board meets the centre
+// line still slips past the shark (see out in physics.ts). The serve spots stay ≥ 122 clear, as on
+// the ice, and the spawn columns are far from any swing. SR and ZA are as big as the serve spots
+// and the centre-line gap allow together: SR + ZA = 115. The sharks are smaller than the puck:
+// one holding it at a board would take it past the boards, so a held puck is kept inside them
+// (see twirl in physics.ts).
 // The pair zig-zags in mirror, the centre shark across the centre line: half a zig on each
 // side, so it favours neither team over time.
 // At sea a vortex sucks the puck under, and the puck comes up somewhere else on the rink; a shark
@@ -38,9 +39,9 @@
 // (swirl). A genie floats at random within its band: anywhere along its lane, board to board, and
 // up to GA off it either side, gliding from one waypoint drawn from the round's seed to the next
 // every WANDER ticks. The pair wanders in mirror. GA trades some of the ice's room for a livelier
-// float: whirlwinds to the nearest lane down to 128, lane to lane 140, the pair's lanes to a
-// centre-line paddle 122. The puck alone still fits everywhere (≥ 76) and the spawn columns stay
-// clear: the last one is 6 off the band.
+// float: whirlwinds to the nearest lane down to 229, lane to lane 214, the pair's lanes to a
+// centre-line paddle and puck 275 (270 needed). The puck alone fits everywhere with room to spare
+// and the spawn columns stay far from the band.
 import { H, MAX_SIZE, TICK_HZ, W } from './constants';
 import type { Arena, Obstacle } from './types';
 
@@ -49,36 +50,36 @@ import type { Arena, Obstacle } from './types';
  * spot, as seed 0 places them: [x, r, y]. The right half mirrors.
  */
 const BERGS = [
-  [450, 72, 270],
-  [460, 62, 870],
+  [445, 90, 262],
+  [455, 80, 863],
 ];
 /**
- * Where a seed may place one, in front of the left goal, top half: a grid 75 units apart within a
- * quarter of the rink from the goal line, the cells that keep every guarantee (see the top). The
- * bottom half and the right side mirror it.
+ * Where a seed may place one, in front of the left goal, top half: two rows (y 250 and 270) of
+ * cells 40 units apart, x 400 to 520, the cells that keep every guarantee for an iceberg of r 90
+ * (see the top). The bottom half and the right side mirror it.
  */
 const CELLS = [
-  [225, 225],
-  [300, 225],
-  [375, 225],
-  [450, 225],
-  [300, 300],
-  [375, 300],
-  [450, 300],
+  [400, 250],
+  [440, 250],
+  [480, 250],
+  [520, 250],
+  [440, 270],
+  [480, 270],
+  [520, 270],
 ];
 /** Penguin radius, a genie's too. */
 const PR = 40;
 /** Shark radius: big, as wide as the gaps it swings across allow (see top). */
-const SR = 44;
+const SR = 45;
 /**
- * Penguin lanes, [x, phase, zig-zag sign]: a pair 280 units off the centre line, in step, and one
+ * Penguin lanes, [x, phase, zig-zag sign]: a pair 345 units off the centre line, in step, and one
  * on the line, half a period apart. At t = 0 the pair is at the bottom board, the middle one at
  * the top board. The pair's sharks zig-zag in mirror (opposite signs).
  */
 const LANES = [
-  [W / 2 - 280, 0.5, 1],
+  [W / 2 - 345, 0.5, 1],
   [W / 2, 0, 1],
-  [W / 2 + 280, 0.5, -1],
+  [W / 2 + 345, 0.5, -1],
 ];
 /** Ticks for a penguin to slide there and back: 2048 divides 65536, 8.5 s at 240 Hz. */
 export const PERIOD = 2048;

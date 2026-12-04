@@ -16,41 +16,10 @@ import type { PlayerInfo, SocketLike, Team } from '../shared/types';
 import { latency, predict, rebase, reset, view } from './predict';
 import { logoImage } from './logo';
 import { sound } from './sound';
-import {
-  beacon,
-  bolt,
-  circle,
-  countdown,
-  doubloon,
-  hud,
-  obstacle,
-  pen,
-  rink,
-  ruby,
-  sand,
-  snow,
-  splash,
-  stadium,
-  streak,
-  stunned,
-  text,
-  veil,
-  welcome,
-  waves,
-} from './render';
-import {
-  CH,
-  MIN_PADDLE_PX,
-  MIN_PUCK_PX,
-  TALL,
-  TOP,
-  WIDE,
-  drawnR,
-  fit,
-  frameOf,
-  sample,
-  toField,
-} from './util';
+import { countdown, hud, pen, stadium, text, veil, surface, welcome } from './render';
+import { scene } from './three';
+import type { Obstacle3D, Spell3D, Thing3D, View3D } from './three';
+import { CH, TALL, TOP, WIDE, fit, frameOf, sample } from './util';
 import type { Stamped } from './util';
 
 export type { Phase, PlayerInfo, Rank, SocketLike, Team } from '../shared/types';
@@ -128,6 +97,14 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   const path = root.querySelector('path')!;
   const wave = mute.querySelectorAll('path')[1];
 
+  /** The 3D view, on a canvas under the flat one (which keeps the HUD); null without WebGL2. */
+  const glc = document.createElement('canvas');
+  glc.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto';
+  canvas.style.position = 'relative';
+  canvas.before(glc);
+  const g3 = scene(glc, arena => surface(arena, 2048));
+  const place3d = () => g3?.resize(canvas.width, canvas.height, L);
+
   const listeners = new Set<Listener>();
   const emit = (event: AirHockeyEvent, payload?: unknown) =>
     listeners.forEach(([e, cb]) => (e == event ? cb(payload) : 0));
@@ -151,12 +128,11 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   /** Countdown: when play starts (ms), from the 'ready' message; when it did, from 'play'. */
   let goAt = 0;
   let playAt = -1e4;
-  let msg = '';
+  /** What goes over the rink instead of the game: a lost connection, a full room, no WebGL2. */
+  let msg = g3 ? '' : 'Your browser cannot show the game (WebGL2 is off)';
   let raf = 0;
   let dead = false;
   let match: MatchState | undefined;
-  /** Last puck positions drawn, for its trail. */
-  const trail: number[] = [];
   /** Per obstacle: Snapshot.obs since drawn last frame, and when it came back in play (ms). */
   const was: number[] = [];
   const back: number[] = [];
@@ -271,11 +247,19 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     const team = players.get(you)?.team;
     if (team != null) {
       const z = P.w.size;
-      me = clampPaddle(
-        team,
-        ...toField(e.clientX, e.clientY, canvas.getBoundingClientRect(), z, L),
+      const r = canvas.getBoundingClientRect();
+      // In 3D, the point of the ice under the pointer, a little above it: the mallet's middle.
+      if (!g3) {
+        return;
+      }
+      // The point of the rink under the pointer, a little above it: the mallet's middle.
+      const at = g3.unproject(
+        (e.clientX - r.left) / r.width,
+        (e.clientY - r.top) / r.height,
+        35,
         z,
       );
+      me = clampPaddle(team, ...at, z);
       dirty = true;
       // At once, not on the next frame: up to 16 ms sooner on the host.
       if (performance.now() - sent >= SEND) {
@@ -330,6 +314,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     L = canvas.clientHeight ? frameOf(canvas.clientWidth / canvas.clientHeight) : TALL;
     canvas.width = canvas.clientWidth * devicePixelRatio;
     canvas.height = (canvas.width * L.h) / L.w;
+    place3d();
   });
   ro.observe(canvas);
   if (opts.fill) {
@@ -344,33 +329,20 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     // Rink size factor of the round, obstacles in play and their seed: the defaults before any
     // match message.
     const { size = 1, count = 7, seed = 0 } = match ?? {};
+    const arena = match?.arena ?? 'ice';
     pen(c, f, size);
     c.setTransform(k, 0, 0, k, 0, 0);
     c.textBaseline = 'middle';
-    c.fillStyle = '#08131d';
-    c.fillRect(0, 0, L.w, L.h);
-    // The rink, between the HUD bands: field coordinates from here on.
-    c.setTransform(k, 0, 0, k, x0, y0);
-    const arena = match?.arena ?? 'ice';
-    const ice = arena == 'ice';
-    const sea = arena == 'sea';
-    const desert = arena == 'desert';
-    rink(arena, k);
-    if (sea) {
-      waves(now);
-    }
-    if (desert) {
-      sand(now);
-    }
-    // The world, W · size × H · size, on the same rink area: puck and paddles look smaller on a
-    // bigger rink. Names keep their size on screen: g world units.
-    c.setTransform(k / size, 0, 0, k / size, x0, y0);
-    const g = f * size;
-    // Puck and paddles never drawn under MIN_PUCK_PX and MIN_PADDLE_PX: CSS px per world unit.
-    const px = k / devicePixelRatio / size;
-    const pd = drawnR(PUCK_R, MIN_PUCK_PX, px);
-    let pr = pd;
-    const dr = drawnR(PADDLE_R, MIN_PADDLE_PX, px);
+    // The 3D view lies under this canvas: only the HUD, names and round messages go on it.
+    c.clearRect(0, 0, L.w, L.h);
+    const obs3: Obstacle3D[] = [];
+    const pads3: Thing3D[] = [];
+    const spells: Spell3D[] = [];
+    /** Over the mallets: [text, x, y, colour], world units. */
+    const tags: [string, number, number, string][] = [];
+    let puck3: View3D['puck'];
+    let splash3: View3D['splash'];
+    let pr = PUCK_R;
 
     const s = view(P, sample(buf, now - INTERP_DELAY), now, me);
     // Time of the puck's last contact with each obstacle; absent before prediction tracks it.
@@ -412,7 +384,15 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
               ts.map((t = 0, j) => t - +(j == i)),
             )[i]
           : o;
-      obstacle(o, i, now - (hits?.[i] ?? -1e9), now, st, now - (back[i] ?? -1e9), then);
+      obs3.push({
+        o,
+        from: then,
+        ms: since >= 0 ? (since * 1000) / TICK_HZ : -1,
+        back: now - (back[i] ?? -1e9),
+        age: now - (hits?.[i] ?? -1e9),
+        hits: st?.hits ?? 0,
+        angle: st?.angle ?? 0,
+      });
     });
     // The local puck's contacts: paddles, obstacles (each kind its own), boards.
     for (const [kind, id] of P.fx.splice(0)) {
@@ -430,7 +410,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       const { x, y, vx, vy } = s.puck;
       // At sea, what holds it takes it under: a vortex down its funnel, a shark into its belly.
       // Smaller as it nears the centre, out of sight there.
-      const h = sea ? all[s.held ?? -1] : undefined;
+      const h = arena == 'sea' ? all[s.held ?? -1] : undefined;
       pr *= h ? Math.min(1, Math.hypot(x - h.x, y - h.y) / h.r) : 1;
       // Let up by a vortex: a splash where it surfaces, the puck popping up a little past its size.
       if (sunk >= 0 && !h) {
@@ -443,6 +423,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       if (q < 1) {
         const t = Math.min(1, q * 1.6) - 1;
         pr *= Math.max(0, 1 + 2.7 * t ** 3 + 1.7 * t ** 2);
+        splash3 = { x: spot[0], y: spot[1], q };
       }
       // Past most of the top speed, a whoosh, once per burst.
       const fast = Math.hypot(vx, vy) > 1700 * size;
@@ -451,34 +432,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       }
       whooshed = fast;
       // Top speeds scale with the rink: so does the speed that leaves a trail.
-      streak(
-        trail,
-        x,
-        y,
-        Math.hypot(vx, vy) > 1000 * size,
-        ice ? '#2a9df4' : desert ? '#e8384f' : '#fff',
-        pr,
-      );
-      if (q < 1) {
-        splash(spot[0], spot[1], pd, q);
-      }
-      // Out of sight: no puck, no beacon.
-      if (pr) {
-        beacon(x, y, pr, now);
-        circle(x, y, pr, ice ? '#141a24' : '#fff');
-        if (ice) {
-          circle(x, y, pr * 0.75, '#2b3646');
-        }
-        if (sea) {
-          doubloon(x, y, pr);
-        }
-        // The puck itself blinks toward a light yellow, in step with the beacon's glow.
-        circle(x, y, pr, `rgba(255,214,90,${0.15 + 0.6 * (0.5 + 0.5 * Math.sin(now / 400))})`);
-        // In the desert the ruby goes over it: the blink rings it like a gold setting.
-        if (desert) {
-          ruby(x, y, pr * 0.78);
-        }
-      }
+      puck3 = { x, y, r: pr, fast: Math.hypot(vx, vy) > 1000 * size };
       // The extra defenders in a crease are ghosts the puck goes through: see-through.
       const firm = solid(
         s.paddles.map(p => ({
@@ -489,22 +443,20 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       ).map(p => p.id);
       for (const p of s.paddles) {
         const info = players.get(p.id);
-        const { x, y } = p;
-        c.globalAlpha = firm.includes(p.id) ? 1 : 0.35;
-        circle(x, y, dr, info?.color ?? '#888');
-        circle(x, y, dr / 2, '#0003');
-        c.globalAlpha = 1;
-        // Above the paddle, or below it against the top wall. At sea, over a dark shadow; dark on
-        // the sand.
-        const ny = y < dr + g ? y + dr + g / 2 : y - dr - g / 2;
-        const name = info?.name ?? '';
-        if (sea) {
-          text(name, x + g / 14, ny + g / 14, g, 'center', '#000a');
+        pads3.push({
+          x: p.x,
+          y: p.y,
+          r: PADDLE_R,
+          color: info?.color ?? '#888',
+          alpha: firm.includes(p.id) ? 1 : 0.35,
+        });
+        // The own mallet is the one in front of the player: no name over it.
+        if (p.id != you) {
+          tags.push([info?.name ?? '', p.x, p.y, '#163049']);
         }
-        text(name, x, ny, g, 'center', ice ? '#163049' : desert ? '#3b2410' : '#fff');
       }
-      // Genie spells: the victim paralysed, its seconds left on it, a bolt from the genie all along
-      // (fading out over the last ZAP ticks).
+      // Genie spells: the victim paralysed, its seconds left over it, a bolt from the genie all
+      // along (fading out over the last ZAP ticks).
       all.forEach((o, i) => {
         const t = spell(i);
         const v = s.paddles.find(p => p.id == s.obs?.[i]?.victim);
@@ -513,16 +465,30 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         }
         casting[i] = t >= 0;
         if (t >= 0 && v) {
-          stunned(v.x, v.y, dr, 1 - t / STUN, Math.ceil((STUN - t) / TICK_HZ), now);
-          bolt(o.x, o.y, v.x, v.y, Math.max(0, 1 - (STUN - t) / ZAP), now);
+          const fade = Math.max(0, 1 - (STUN - t) / ZAP);
+          spells.push({ gx: o.x, gy: o.y, vx: v.x, vy: v.y, left: 1 - t / STUN, fade });
+          tags.push([Math.ceil((STUN - t) / TICK_HZ) + '', v.x, v.y, '#b8860b']);
         }
       });
     }
-    // Back to base rink coordinates: snow and veils cover the rink area whatever its size.
-    c.setTransform(k, 0, 0, k, x0, y0);
-    if (ice) {
-      snow(now);
+    if (g3) {
+      g3.side(players.get(you)?.team ?? 0);
+      // prettier-ignore
+      g3.draw({ arena, size, now, puck: puck3, paddles: pads3, obs: obs3, spells, splash: splash3 });
+      // Names (and spell countdowns) over the mallets, where they stand on screen.
+      c.lineWidth = f / 5;
+      c.lineJoin = 'round';
+      c.strokeStyle = '#fffc';
+      for (const [label, x, y, color] of tags) {
+        const [fx, fy] = g3.project(x, y, (PADDLE_R / size) * 1.5, size);
+        c.font = `bold ${f}px sans-serif`;
+        c.textAlign = 'center';
+        c.strokeText(label, fx * L.w, fy * L.h - f * 0.7);
+        text(label, fx * L.w, fy * L.h - f * 0.7, f, 'center', color);
+      }
     }
+    // Back to base rink coordinates: veils cover the rink area whatever its size.
+    c.setTransform(k, 0, 0, k, x0, y0);
     const { phase, winner, ranking = [] } = match ?? {};
     // Countdown over the rink: 3, 2, 1, one second each, then PLAY! for 600 ms.
     if (phase == 'ready') {

@@ -52,7 +52,8 @@ describe('predict', () => {
 
   it('moves the own paddle toward the pointer at the host speed cap, inside its half', () => {
     const p = classic();
-    const s = snap({}, [
+    // The puck out of the paddle's way.
+    const s = snap({ y: 950 }, [
       { id: ME, x: 200, y: 450 },
       { id: OTHER, x: 1400, y: 450 },
     ]);
@@ -257,7 +258,8 @@ describe('predict', () => {
       }
       last = d;
     }
-    expect(worst).toBeLessThan(12);
+    // Never more than a quarter of the puck off.
+    expect(worst).toBeLessThan(PUCK_R / 4);
     expect(shake).toBeLessThan(4);
   });
 
@@ -419,9 +421,10 @@ describe('predict', () => {
     // (New scores: the puck jumps there.)
     rebase(p, snap({ x: 2 * W - 40, y: H + GOAL * 0.9, vx: 2000 }, [], [0, 1]), ME, 600);
     expect(draw(p, s, 620).puck.x).toBeGreaterThan(2 * W - PUCK_R);
-    rebase(p, snap({ x: 300, y: 2 * H - 40, vy: 2000 }, [], [0, 2]), ME, 700);
+    const y0 = 2 * H - PUCK_R - 12;
+    rebase(p, snap({ x: 300, y: y0, vy: 2000 }, [], [0, 2]), ME, 700);
     const y = draw(p, s, 702).puck.y;
-    expect(y).toBeGreaterThan(2 * H - 40);
+    expect(y).toBeGreaterThan(y0);
     expect(y).toBeLessThanOrEqual(2 * H - PUCK_R);
   });
 
@@ -443,25 +446,37 @@ describe('predict', () => {
   });
 
   it('bounces off the icebergs where the match seed puts them, hit times dropped on a new seed', () => {
-    // Seed 25 draws the bottom pair 102 units above its seed-0 place: out of reach on that row.
-    const [, , berg] = obstacles('ice', 0, 1, 7, 25);
+    // A seed that moves an iceberg off its seed-0 place along its row: a puck 20 units short of
+    // it, at 1000 units/s, meets it within 50 ms there, and nothing on the seed-0 rink.
+    const clear = (x: number, y: number) =>
+      obstacles('ice', 0).every(
+        o =>
+          o.x + o.r + PUCK_R < x || o.x - o.r - PUCK_R > x + 60 || Math.abs(o.y - y) > o.r + PUCK_R,
+      );
+    const [seed, i] = Array.from({ length: 200 }, (_, n) => [0, 1, 2, 3].map(k => [n + 1, k]))
+      .flat()
+      .find(([n, k]) => {
+        const b = obstacles('ice', 0, 1, 7, n)[k];
+        return clear(b.x - b.r - PUCK_R - 20, b.y);
+      })!;
+    const berg = obstacles('ice', 0, 1, 7, seed)[i];
     const s = {
       ...snap({ x: berg.x - berg.r - PUCK_R - 20, y: berg.y, vx: 1000 }, []),
       live: true,
     };
     const p = predict();
-    reset(p, 'play', 'ice', 1, 7, 25);
-    expect(p.w).toMatchObject({ arena: 'ice', size: 1, count: 7, seed: 25 });
+    reset(p, 'play', 'ice', 1, 7, seed);
+    expect(p.w).toMatchObject({ arena: 'ice', size: 1, count: 7, seed });
     rebase(p, s, ME, 1000);
     expect(view(p, s, 1050)!.puck.vx).toBeLessThan(0);
-    expect(Object.keys(p.hits)).toEqual(['2']);
+    expect(Object.keys(p.hits)).toEqual([String(i)]);
     // Same seed (a refit): kept. Next round, another seed: the hit times and states go.
-    reset(p, 'ready', 'ice', 1, 7, 25);
-    expect(Object.keys(p.hits)).toEqual(['2']);
-    reset(p, 'ready', 'ice', 1, 7, 26);
+    reset(p, 'ready', 'ice', 1, 7, seed);
+    expect(Object.keys(p.hits)).toEqual([String(i)]);
+    reset(p, 'ready', 'ice', 1, 7, seed + 1);
     expect(p.hits).toEqual([]);
     expect(p.w.obs).toEqual([]);
-    // Seed 0 (an older host): the fixed layout, nothing on that row.
+    // Seed 0 (an older host): the fixed layout, nothing in the way.
     const q = predict();
     reset(q, 'play', 'ice');
     rebase(q, s, ME, 1000);
