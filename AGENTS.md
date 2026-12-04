@@ -38,7 +38,7 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 
 ## Size comes first
 
-- Budgets, gated in CI by `npm run size`: `dist/index.js` ≤ 20 KB gzip, `dist/local.js` ≤ 8 KB. Raise one only when the user agrees (last raised for the obstacle grid: client from 15.5 KB, local from 6.5 KB).
+- Budgets, gated in CI by `npm run size`: `dist/index.js` ≤ 20 KB gzip, `dist/local.js` ≤ 9 KB. Raise one only when the user agrees (last raised: local from 8 KB for the bots; before that, for the obstacle grid, client from 15.5 KB and local from 6.5 KB).
 - No game library, no runtime dependency, no images, fonts or assets: everything is drawn on one canvas.
 - WebAssembly and Workers were ruled out for the game itself: the physics is a few circles.
 - Browser bundles are built separately (client and local) and fully minified.

@@ -236,14 +236,27 @@
               <option value="server">Server</option>
             </select>
           </label>
+          <label id="bots"
+            >Bots
+            <select name="bots">
+              <option value="0">None</option>
+              <option>1</option>
+              <option>2</option>
+              <option>3</option>
+              <option>5</option>
+              <option>7</option>
+              <option>11</option>
+              <option>15</option>
+            </select>
+          </label>
           <label id="url" hidden
             >Server URL <input name="url" type="url" value="ws://localhost:8787/demo"
           /></label>
           <button>Join the rink</button>
         </form>
         <p class="hint">
-          Open this page in another tab to play together. Mouse or finger; sound starts on the first
-          click.
+          Open this page in another tab to play together, or add bots. Mouse or finger; sound starts
+          on the first click.
         </p>
       </section>
       <div id="play" hidden><div id="game"></div></div>

@@ -5,7 +5,7 @@ import { localSocket } from '../src/local';
 import type { Arena } from '../src/shared/types';
 
 const q = new URLSearchParams(location.search);
-// ?goals=2&rounds=1 shortens local matches, ?arena=desert (or ice,sea,…) picks the scenes (the
+// ?bots=3 plays with bots, ?goals=2&rounds=1 shortens local matches, ?arena=desert (or ice,sea,…) picks the scenes (the
 // host tab's values win).
 const rules = {
   ...Object.fromEntries(['goals', 'rounds'].filter(k => q.has(k)).map(k => [k, Number(q.get(k))])),
@@ -14,7 +14,10 @@ const rules = {
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const form = $<HTMLFormElement>('form');
-const fields = form.elements as unknown as Record<'name' | 'mode' | 'url', HTMLInputElement>;
+const fields = form.elements as unknown as Record<
+  'name' | 'mode' | 'url' | 'bots',
+  HTMLInputElement
+>;
 const status = $('status');
 /** Shown while playing; the join form and the intro the rest of the time. */
 const playing = (on: boolean) => {
@@ -32,8 +35,10 @@ const paint = () =>
 dark.addEventListener('change', paint);
 paint();
 
+// Bots are the host's: the local host is this browser, a server picks its own.
 const syncMode = () => {
   $('url').hidden = fields.mode.value != 'server';
+  $('bots').hidden = fields.mode.value == 'server';
 };
 
 const join = () => {
@@ -42,7 +47,7 @@ const join = () => {
   const url = fields.url.value;
   game = airHockey($('game'), {
     name,
-    ...(server ? { url } : { socket: localSocket('demo', rules) }),
+    ...(server ? { url } : { socket: localSocket('demo', { ...rules, bots: +fields.bots.value }) }),
   });
   status.textContent = server ? `Playing on ${url}` : 'Playing locally';
   game.on('close', () => (status.textContent = 'Disconnected'));
@@ -66,6 +71,7 @@ $('leave').addEventListener('click', leave);
 fields.name.value = q.get('name') ?? `Player ${Math.floor(Math.random() * 900) + 100}`;
 fields.mode.value = q.get('mode') == 'server' ? 'server' : 'local';
 fields.url.value = q.get('url') ?? fields.url.value;
+fields.bots.value = q.get('bots') ?? '0';
 syncMode();
 if (q.has('name')) {
   join();
