@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SOUNDS, sound } from './sound';
+import { AMBIENCE, SOUNDS, sound } from './sound';
 
 /** A Web Audio context that records the nodes started. */
 class FakeAudio {
@@ -10,6 +10,7 @@ class FakeAudio {
   sampleRate = 8000;
   destination = {};
   started: string[] = [];
+  stopped: string[] = [];
   closed = false;
   constructor() {
     FakeAudio.last = this;
@@ -26,9 +27,11 @@ class FakeAudio {
       type,
       gain: this.param(),
       frequency: this.param(),
+      Q: this.param(),
+      loop: false,
       connect: (o: unknown) => o,
-      start: () => this.started.push(n.type),
-      stop() {},
+      start: () => this.started.push(n.loop ? 'loop' : n.type),
+      stop: () => this.stopped.push(n.loop ? 'loop' : n.type),
     };
     return n;
   };
@@ -77,8 +80,48 @@ describe('sound', () => {
     expect(FakeAudio.last!.started).toHaveLength(0);
   });
 
+  it('loops the ambience of the scene once unlocked, swaps it, stops it muted or on classic', async () => {
+    const target = new EventTarget();
+    const s = sound(target, new AbortController().signal);
+    s.scene('ice');
+    expect(FakeAudio.last).toBeUndefined();
+    target.dispatchEvent(new Event('pointerdown'));
+    await Promise.resolve();
+    const a = FakeAudio.last!;
+    // The noise loop and its swell.
+    expect(a.started).toEqual(['loop', 'osc']);
+    s.scene('ice');
+    expect(a.started).toHaveLength(2);
+    s.scene('sea');
+    expect(a.stopped).toEqual(['loop', 'osc']);
+    expect(a.started).toEqual(['loop', 'osc', 'loop', 'osc']);
+    s.muted = true;
+    expect(a.stopped).toHaveLength(4);
+    s.scene('desert');
+    expect(a.started).toHaveLength(4);
+    s.muted = false;
+    expect(a.started).toHaveLength(6);
+    s.scene('classic');
+    expect(a.stopped).toHaveLength(6);
+    expect(sound(target, new AbortController().signal, false).scene('ice')).toBeUndefined();
+  });
+
   it('has a sound for every obstacle kind and every game event', () => {
-    for (const name of ['iceberg', 'penguin', 'vortex', 'shark', 'whirlwind', 'genie']) {
+    for (const name of [
+      'iceberg',
+      'penguin',
+      'vortex',
+      'shark',
+      'whirlwind',
+      'genie',
+      'leave',
+      'cheer',
+      'groan',
+      'whoosh',
+      'table',
+      'untable',
+      'podium',
+    ]) {
       expect(SOUNDS[name]?.length).toBeGreaterThan(0);
     }
     for (const notes of Object.values(SOUNDS)) {
@@ -87,5 +130,6 @@ describe('sound', () => {
         expect(Math.min(f0, f1, d, v)).toBeGreaterThan(0);
       }
     }
+    expect(Object.keys(AMBIENCE)).toEqual(['ice', 'sea', 'desert']);
   });
 });

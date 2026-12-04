@@ -23,8 +23,8 @@ export interface Frame {
 /** HUD bands above and below the rink: 4:3. */
 export const TALL: Frame = { x: 0, y: TOP, w: W, h: CH };
 /**
- * A phone on its side: the rink full height, a HUD band on each side, SIDE wide. 2.16:1, an
- * iPhone's screen held sideways: the rink a third bigger than in TALL.
+ * A phone on its side: the rink full height, a HUD band on each side, SIDE wide. 2.6:1, wider
+ * than an iPhone held sideways (2.16:1): there the rink is width-bound, a band above and below.
  */
 export const SIDE = 215;
 export const WIDE: Frame = { x: SIDE, y: 0, w: W + 2 * SIDE, h: H };

@@ -30,16 +30,16 @@ const snap = (x: number, paddles: { id: number; x: number; y: number }[] = []): 
 });
 
 describe('toField', () => {
-  // Half scale: the canvas is 800 × CH / 2 CSS px, the rink starts TOP / 2 px down.
-  const rect = { left: 10, top: 20, width: 800, height: CH / 2 };
+  // Half scale: the canvas is W / 2 × CH / 2 CSS px, the rink starts TOP / 2 px down.
+  const rect = { left: 10, top: 20, width: W / 2, height: CH / 2 };
 
   it('maps client pixels to rink units through the canvas rect, below the top band', () => {
     expect(CH).toBe(TOP + 1125 + BOT);
-    // 4:3 like the old 1600 × 1200 canvas: the demo layout keeps fitting the viewport.
-    expect(2000 / CH).toBeCloseTo(4 / 3);
+    // 5:3, the 2.2:1 rink with its bands (4:3 on the 16:9 rink it was).
+    expect(W / CH).toBeCloseTo(5 / 3);
     expect(toField(10, 20 + TOP / 2, rect)).toEqual([0, 0]);
-    expect(toField(810, 20 + TOP / 2 + 562.5, rect)).toEqual([2000, 1125]);
-    expect(toField(410, 20 + TOP / 2 + 281.25, rect)).toEqual([1000, 562.5]);
+    expect(toField(10 + W / 2, 20 + TOP / 2 + 562.5, rect)).toEqual([W, 1125]);
+    expect(toField(10 + W / 4, 20 + TOP / 2 + 281.25, rect)).toEqual([W / 2, 562.5]);
   });
 
   it('maps through the WIDE frame: the rink full height, a band on each side', () => {
@@ -47,14 +47,14 @@ describe('toField', () => {
     const r = { left: 0, top: 0, width: 844, height: (844 * 1125) / WIDE.w };
     expect(toField((SIDE * 844) / WIDE.w, 0, r, 1, WIDE)).toEqual([0, 0]);
     const [x, y] = toField(844 - (SIDE * 844) / WIDE.w, r.height, r, 2, WIDE);
-    expect(x).toBeCloseTo(4000);
+    expect(x).toBeCloseTo(W * 2);
     expect(y).toBeCloseTo(2250);
     // Over the left band: negative x.
     expect(toField(0, 0, r, 1, WIDE)).toEqual([-SIDE, 0]);
   });
 
   it('picks WIDE for a canvas as wide as a phone on its side, TALL otherwise', () => {
-    expect(WIDE.w / WIDE.h).toBeCloseTo(2.16, 2);
+    expect(WIDE.w / WIDE.h).toBeCloseTo(2.6, 2);
     expect(frameOf(844 / 390)).toBe(WIDE);
     expect(frameOf(800 / 360)).toBe(WIDE);
     expect(frameOf(4 / 3)).toBe(TALL);
@@ -62,8 +62,8 @@ describe('toField', () => {
   });
 
   it('fits the frame that draws the rink biggest in a room', () => {
-    // A retro page on a laptop: 1360 × 600 CSS px left for the game, height-bound.
-    const [F, z] = fit(1360, 600);
+    // A wide page: 1600 × 600 CSS px left for the game, height-bound.
+    const [F, z] = fit(1600, 600);
     expect(F).toBe(WIDE);
     expect(z).toBeCloseTo(600 / WIDE.h);
     // The rink a third bigger than in TALL there (H / CH of the height).
@@ -90,10 +90,10 @@ describe('toField', () => {
   it('gives world units on a bigger rink: the same canvas spot, times the size', () => {
     expect(toField(10, 20 + TOP / 2, rect, 1)).toEqual([0, 0]);
     expect(toField(10, 20 + TOP / 2, rect, 2)).toEqual([0, 0]);
-    expect(toField(810, 20 + TOP / 2 + 562.5, rect, 2)).toEqual([4000, 2250]);
-    expect(toField(410, 20 + TOP / 2 + 281.25, rect, 2)).toEqual([2000, 1125]);
-    const [x, y] = toField(810, 20 + TOP / 2 + 562.5, rect, Math.SQRT2);
-    expect(x).toBeCloseTo(2000 * Math.SQRT2);
+    expect(toField(10 + W / 2, 20 + TOP / 2 + 562.5, rect, 2)).toEqual([W * 2, 2250]);
+    expect(toField(10 + W / 4, 20 + TOP / 2 + 281.25, rect, 2)).toEqual([W, 1125]);
+    const [x, y] = toField(10 + W / 2, 20 + TOP / 2 + 562.5, rect, Math.SQRT2);
+    expect(x).toBeCloseTo(W * Math.SQRT2);
     expect(y).toBeCloseTo(1125 * Math.SQRT2);
     expect(toField(10, 20, rect, 2)).toEqual([0, -TOP * 2]);
   });

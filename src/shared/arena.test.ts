@@ -172,11 +172,11 @@ describe('obstacles', () => {
 
 describe('layout', () => {
   it.each([
-    [0, 7],
-    [1, 7],
-    [2, 6],
-    [3, 5],
-    [4, 4],
+    [0, 3],
+    [1, 3],
+    [2, 3],
+    [3, 3],
+    [4, 3],
     [5, 3],
     [6, 2],
     [7, 1],
@@ -529,7 +529,7 @@ describe('the sea arena', () => {
     }
   }, 20_000);
 
-  it('narrows a gap below a paddle only while a shark swings toward it', () => {
+  it('narrows a gap below a paddle only while two sharks swing toward each other', () => {
     const [a, , b, , { r }] = sea(0);
     const lane = LANES[0];
     /** Every quarter tick of a period. */
@@ -561,13 +561,13 @@ describe('the sea arena', () => {
         }
       });
     }
-    // Vortices to the nearest lane: down to about 87, the full outward swing side on, in the
-    // vortices' rows only: under 1/4 of the period.
-    expect(vortexToLane).toBeLessThan(PASS);
+    // Vortices to the nearest lane: on the 2.2:1 rink the vortices stay in front of their goal,
+    // a paddle passes even at the full outward swing.
+    expect(vortexToLane).toBeGreaterThan(PASS);
     expect(vortexToLane).toBeGreaterThanOrEqual(
       lane - ZA - r - Math.max(a.x + a.r, b.x + b.r) - 1e-9,
     );
-    expect(vortexTight / QUARTERS.length).toBeLessThan(1 / 4);
+    expect(vortexTight).toBe(0);
     // The pair's lanes to the centre line, a wall for paddles: a paddle at the full inward swing.
     expect(toLine).toBeCloseTo(W / 2 - (lane + ZA + r), 6);
     expect(toLine).toBeGreaterThan(PASS);
