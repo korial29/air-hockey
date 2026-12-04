@@ -3,9 +3,10 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { decodeInput, encodeSnapshot } from '../shared/protocol';
 import { obstacles } from '../shared/arena';
 import { clampPaddle } from '../shared/physics';
-import type { Obstacle, Rank, SocketLike } from '../shared/types';
+import type { Obstacle, Rank, SocketLike, Team } from '../shared/types';
 import { airHockey } from './index';
 import type * as Predict from './predict';
+import type * as Sound from './sound';
 import { CREASE, PADDLE_R, PUCK_R, STUN, W } from '../shared/constants';
 import { MIN_PADDLE_PX, MIN_PUCK_PX, TOP } from './util';
 
@@ -28,6 +29,24 @@ const fake = vi.hoisted(() => ({
       }[]
     | undefined,
 }));
+/** Every sound the game plays and every scene it sets, in order (the real engine runs too). */
+const heard: string[] = [];
+vi.mock('./sound', async importOriginal => {
+  const real = await importOriginal<typeof Sound>();
+  return {
+    ...real,
+    sound: (...a: Parameters<typeof real.sound>) => {
+      const s = real.sound(...a);
+      const [play, scene] = [s.play, s.scene];
+      s.play = (name, v) => (
+        heard.push(v == null || v == 1 ? name : `${name}@${v}`),
+        play(name, v)
+      );
+      s.scene = arena => (heard.push(`scene:${arena}`), scene(arena));
+      return s;
+    },
+  };
+});
 vi.mock('../shared/arena', () => ({
   obstacles: vi.fn((arena: string): Obstacle[] =>
     arena == 'ice'
@@ -1698,5 +1717,44 @@ describe('airHockey', () => {
     expect(core()).toBeCloseTo(whole);
     fake.obs = undefined;
     game.destroy();
+  });
+});
+
+describe('game sounds', () => {
+  it('joins and leaves, cheers and groans, a table, the round after the wait, the podium', () => {
+    heard.splice(0);
+    const socket = fakeSocket();
+    airHockey(document.body, { name: 'Ana', socket });
+    const send = (m: object) => socket.onmessage!({ data: JSON.stringify(m) });
+    const p = (id: number, team: Team) => ({ id, name: `p${id}`, color: '#f00', team });
+    send({ t: 'roster', you: 0, players: [p(0, 0), p(1, 1)] });
+    send({ t: 'roster', you: 0, players: [p(0, 0), p(1, 1), p(2, 1)] });
+    send({ t: 'roster', you: 0, players: [p(0, 0), p(1, 1)] });
+    const match = { t: 'match', arena: 'sea', goals: 3, round: 1, rounds: 3, wins: [0, 0] };
+    send({ ...match, phase: 'play' });
+    send({ t: 'goal', team: 0, score: [1, 0] });
+    send({ t: 'goal', team: 1, score: [1, 3] });
+    // Our table lost, the others still play; then the round goes to our team after all.
+    send({ ...match, phase: 'break', won: 1 });
+    send({ ...match, phase: 'break', won: 1, winner: 0 });
+    send({ ...match, phase: 'play', arena: 'desert' });
+    send({ ...match, phase: 'end', winner: 1 });
+    expect(heard.filter(h => h != 'scene:undefined')).toEqual([
+      'join',
+      'leave',
+      'scene:sea',
+      'goal',
+      'cheer@0.6',
+      'conceded',
+      'groan',
+      'scene:sea',
+      'untable',
+      'scene:sea',
+      'win',
+      'scene:desert',
+      'scene:sea',
+      'lose',
+      'podium',
+    ]);
   });
 });

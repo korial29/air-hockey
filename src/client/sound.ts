@@ -67,12 +67,47 @@ export const SOUNDS: Record<string, Note[]> = {
     ['triangle', 330, 330, 0.2, 0.4, 0.2],
     ['triangle', 262, 250, 0.6, 0.4, 0.4],
   ],
-  /** A player joins. */
+  /** A player joins, leaves. */
   join: [['sine', 600, 900, 0.08, 0.3]],
+  leave: [['sine', 900, 500, 0.1, 0.25]],
+  /** The crowd: a cheer on a goal (louder on the one that wins the table), a groan on one against. */
+  cheer: [
+    ['noise', 900, 1800, 1.2, 0.5],
+    ['noise', 2500, 1500, 0.9, 0.3, 0.1],
+  ],
+  groan: [['noise', 700, 250, 1, 0.45]],
+  /** The puck flying past fast. */
+  whoosh: [['noise', 600, 2400, 0.25, 0.35]],
+  /** The own table won or lost while others still play; then waiting for them. */
+  table: [
+    ['triangle', 784, 784, 0.1, 0.35],
+    ['triangle', 1047, 1047, 0.25, 0.35, 0.1],
+  ],
+  untable: [['triangle', 330, 262, 0.35, 0.35]],
+  /** The final podium: a fanfare after the match result. */
+  podium: [
+    ['square', 523, 523, 0.15, 0.25, 0.9],
+    ['square', 523, 523, 0.1, 0.25, 1.05],
+    ['square', 523, 523, 0.1, 0.25, 1.15],
+    ['square', 784, 784, 0.6, 0.3, 1.25],
+    ['noise', 1200, 2000, 1.6, 0.4, 1.25],
+  ],
+};
+
+/**
+ * Background of each scene, looped noise under a filter, swelling at its own pace: wind on the
+ * ice, waves at sea, desert wind. [filter, Hz, Q, volume, swell Hz]. None on the classic rink.
+ */
+export const AMBIENCE: Record<string, [BiquadFilterType, number, number, number, number]> = {
+  ice: ['bandpass', 900, 0.8, 0.05, 0.13],
+  sea: ['lowpass', 450, 1, 0.1, 0.09],
+  desert: ['bandpass', 1500, 1.5, 0.05, 0.21],
 };
 
 export interface Sound {
   play(name: string, volume?: number): void;
+  /** The scene whose ambience loops (see AMBIENCE), undefined for none. */
+  scene(arena?: string): void;
   muted: boolean;
 }
 
@@ -86,10 +121,51 @@ export const sound = (target: EventTarget, signal: AbortSignal, on = true): Soun
   } catch {
     // Storage blocked: not remembered.
   }
+  const buffer = (ac: AudioContext) => {
+    if (!noise) {
+      noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      noise.getChannelData(0).forEach((_, i, a) => (a[i] = Math.random() * 2 - 1));
+    }
+    return noise;
+  };
+  // The ambience wanted, and the one looping (its scene and its nodes to stop).
+  let want: string | undefined;
+  let loop: [string, AudioScheduledSourceNode[]] | undefined;
+  const ambience = () => {
+    const a = on && !muted && ac?.state == 'running' ? want : undefined;
+    if (loop?.[0] == a) {
+      return;
+    }
+    loop?.[1].forEach(n => n.stop());
+    loop = undefined;
+    const spec = a && AMBIENCE[a];
+    if (ac && spec) {
+      const [type, hz, q, v, swell] = spec;
+      const b = ac.createBufferSource();
+      b.buffer = buffer(ac);
+      b.loop = true;
+      const f = ac.createBiquadFilter();
+      f.type = type;
+      f.frequency.setValueAtTime(hz, 0);
+      f.Q.setValueAtTime(q, 0);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(v, 0);
+      // The swell: a slow sine on the volume, from a fifth of it to nearly twice.
+      const lfo = ac.createOscillator();
+      lfo.frequency.setValueAtTime(swell, 0);
+      const depth = ac.createGain();
+      depth.gain.setValueAtTime(0.8 * v, 0);
+      lfo.connect(depth).connect(g.gain);
+      b.connect(f).connect(g).connect(ac.destination);
+      b.start();
+      lfo.start();
+      loop = [a, [b, lfo]];
+    }
+  };
   const unlock = () => {
     try {
       ac ??= new AudioContext();
-      ac.resume();
+      Promise.resolve(ac.resume()).then(ambience, () => {});
     } catch {
       // No Web Audio: silent.
     }
@@ -111,12 +187,8 @@ export const sound = (target: EventTarget, signal: AbortSignal, on = true): Soun
         g.connect(ac.destination);
         let src: AudioScheduledSourceNode;
         if (wave == 'noise') {
-          if (!noise) {
-            noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
-            noise.getChannelData(0).forEach((_, i, a) => (a[i] = Math.random() * 2 - 1));
-          }
           const b = ac.createBufferSource();
-          b.buffer = noise;
+          b.buffer = buffer(ac);
           const f = ac.createBiquadFilter();
           f.type = 'bandpass';
           f.frequency.setValueAtTime(f0, t);
@@ -135,11 +207,16 @@ export const sound = (target: EventTarget, signal: AbortSignal, on = true): Soun
         src.stop(t + d);
       }
     },
+    scene(arena) {
+      want = arena;
+      ambience();
+    },
     get muted() {
       return muted;
     },
     set muted(m) {
       muted = m;
+      ambience();
       try {
         localStorage.setItem(KEY, m ? '1' : '0');
       } catch {
