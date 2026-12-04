@@ -113,6 +113,84 @@
         padding: 6px 20px;
         cursor: pointer;
       }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      /* The join card shows the big logo: the header's only while playing. */
+      body:not(.playing) .brand {
+        visibility: hidden;
+      }
+      .brand svg {
+        display: block;
+        height: 40px;
+        width: auto;
+      }
+      /* The join screen: a card in the middle of the window, the big logo on top. */
+      .card {
+        width: min(560px, 100%);
+        margin: auto;
+        display: grid;
+        gap: 20px;
+        padding: 28px;
+        border: 1px solid var(--line);
+        border-radius: 20px;
+        background: var(--field);
+        box-shadow: 0 12px 40px #0002;
+      }
+      .logo svg {
+        display: block;
+        width: min(380px, 100%);
+        height: auto;
+        margin: 0 auto;
+      }
+      .tagline {
+        text-align: center;
+        color: var(--fg);
+        font-size: 18px;
+      }
+      .scenes {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .scenes li {
+        display: grid;
+        padding: 10px;
+        border-radius: 12px;
+        text-align: center;
+        font-weight: 700;
+        color: #fff;
+      }
+      .scenes small {
+        font-weight: 400;
+        font-size: 12px;
+        opacity: 0.85;
+      }
+      .ice {
+        background: linear-gradient(135deg, #5ab8f0, #2a7de1);
+      }
+      .sea {
+        background: linear-gradient(135deg, #1f8a9e, #0d4f7a);
+      }
+      .desert {
+        background: linear-gradient(135deg, #f0a040, #c8642a);
+      }
+      .hint {
+        text-align: center;
+        font-size: 14px;
+      }
+      form button {
+        flex: 1 1 100%;
+        min-height: 48px;
+        font-size: 18px;
+      }
       [hidden] {
         display: none !important;
       }
@@ -135,25 +213,39 @@
   <body>
     <main>
       <header>
-        <h1>Air Hockey</h1>
+        <h1><span class="brand" aria-hidden="true"></span><span class="sr">Air Hockey</span></h1>
         <p id="status" hidden></p>
         <button id="leave" type="button" hidden>Leave</button>
       </header>
-      <p id="intro">Open this page in another tab to play together.</p>
-      <form id="form">
-        <label>Name <input name="name" maxlength="16" required autocomplete="nickname" /></label>
-        <label
-          >Mode
-          <select name="mode">
-            <option value="local">Local (tabs of this browser)</option>
-            <option value="server">Server</option>
-          </select>
-        </label>
-        <label id="url" hidden
-          >Server URL <input name="url" type="url" value="ws://localhost:8787/demo"
-        /></label>
-        <button>Join</button>
-      </form>
+      <section id="intro" class="card">
+        <div class="logo" aria-hidden="true"></div>
+        <p class="tagline">
+          Two teams, up to 16 players at tables of 4, three rounds of first to 5.
+        </p>
+        <ul class="scenes" aria-label="The three rounds">
+          <li class="ice">Ice<small>icebergs, penguins</small></li>
+          <li class="sea">Sea<small>vortices, sharks</small></li>
+          <li class="desert">Desert<small>whirlwinds, genies</small></li>
+        </ul>
+        <form id="form">
+          <label>Name <input name="name" maxlength="16" required autocomplete="nickname" /></label>
+          <label
+            >Mode
+            <select name="mode">
+              <option value="local">Local (tabs of this browser)</option>
+              <option value="server">Server</option>
+            </select>
+          </label>
+          <label id="url" hidden
+            >Server URL <input name="url" type="url" value="ws://localhost:8787/demo"
+          /></label>
+          <button>Join the rink</button>
+        </form>
+        <p class="hint">
+          Open this page in another tab to play together. Mouse or finger; sound starts on the first
+          click.
+        </p>
+      </section>
       <div id="play" hidden><div id="game"></div></div>
     </main>
     <script type="module" src="./main.ts"></script>

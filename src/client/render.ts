@@ -1300,6 +1300,21 @@ export const veil = (color: string, label = '') => {
 };
 
 /**
+ * The waiting screen over the rink, in rink coordinates: the logo (once loaded), bobbing a little,
+ * then what the match waits for and how many stand on each side.
+ */
+export const welcome = (logo: HTMLImageElement, say: string, teams: string, now: number) => {
+  rect(0, 0, W, H, '#08131dcc');
+  const w = Math.min(W * 0.55, H * 1.3);
+  if (logo.complete && logo.naturalWidth) {
+    c.drawImage(logo, (W - w) / 2, H * 0.1 + Math.sin(now / 600) * H * 0.01, w, (w * 3) / 8);
+  }
+  const s = Math.max(f * 1.2, 52);
+  text(say, W / 2, H * 0.7, s, 'center', '#fff', W * 0.9);
+  text(teams, W / 2, H * 0.7 + s * 1.5, s * 0.8, 'center', '#fc3', W * 0.9);
+};
+
+/**
  * The countdown over the rink centre, in rink coordinates: q goes 0 → 1 over each label, which
  * pops in big, settles, then swells and fades out. About 40 % of the rink height: some 80 CSS px
  * on a 343 px wide phone.
@@ -1384,10 +1399,7 @@ const bands = (
     rect(SIDE + (W - w) / 2, y - size * 0.8, w, size * 1.6, '#08131dcc');
     text(s, SIDE + W / 2, y, size, 'center', label ? '#fc3' : '#fff', W - f);
   };
-  const [say, sub] =
-    label || phase != 'break'
-      ? [label || (phase == 'wait' ? 'Waiting for a player on each side' : '')]
-      : result(m);
+  const [say, sub] = label || phase != 'break' ? [label] : result(m);
   if (say) {
     pill(say, H * 0.3, Math.max(f * 1.3, 60));
   }
@@ -1420,11 +1432,9 @@ export const hud = (
     label ||
       (brk
         ? sub
-        : phase == 'wait'
-          ? 'Waiting for a player on each side'
-          : phase == 'play' || phase == 'ready'
-            ? `Round ${round}/${rounds} · ${wins.join('–')} · first to ${goals}${at(m)}`
-            : ''),
+        : phase == 'play' || phase == 'ready'
+          ? `Round ${round}/${rounds} · ${wins.join('–')} · first to ${goals}${at(m)}`
+          : ''),
     W / 2,
     TOP * 0.8,
     Math.max(f, 45),
