@@ -1017,8 +1017,9 @@ describe('airHockey', () => {
     send({ phase: 'wait', round: 0, wins: [0, 0] });
     texts.length = 0;
     frame(0);
-    // Over the rink, which starts at the top of the canvas.
-    expect(texts.ys.get('Waiting for a player on each side')).toBeCloseTo(1125 * 0.3);
+    // On the waiting screen over the rink, which starts at the top of the canvas, under the logo.
+    expect(texts.ys.get('Waiting for a player on each side')).toBeCloseTo(1125 * 0.7);
+    expect(texts).toContain('Left 1 · Right 1');
 
     socket.onmessage!({
       data: encodeSnapshot({

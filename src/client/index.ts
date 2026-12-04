@@ -14,6 +14,7 @@ import { decodeSnapshot, encodeInput, parseText } from '../shared/protocol';
 import type { ServerText } from '../shared/protocol';
 import type { PlayerInfo, SocketLike, Team } from '../shared/types';
 import { latency, predict, rebase, reset, view } from './predict';
+import { logoImage } from './logo';
 import { sound } from './sound';
 import {
   beacon,
@@ -34,6 +35,7 @@ import {
   stunned,
   text,
   veil,
+  welcome,
   waves,
 } from './render';
 import {
@@ -52,6 +54,7 @@ import {
 import type { Stamped } from './util';
 
 export type { Phase, PlayerInfo, Rank, SocketLike, Team } from '../shared/types';
+export { logo } from './logo';
 
 /** Ticks a genie's bolt takes to fade out at the end of its spell. */
 const ZAP = 72;
@@ -261,6 +264,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   mute.addEventListener('click', () => ((sfx.muted = !sfx.muted), syncMute()), ac);
   /** Sound state: countdown second last beeped, obstacles under a spell. */
   let beeped = 0;
+  let badge: HTMLImageElement | undefined;
   let whooshed = false;
   const casting: boolean[] = [];
   const onPointer = (e: PointerEvent) => {
@@ -541,7 +545,18 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     if (a > 0 && phase != 'break' && phase != 'end') {
       veil(`rgba(255,204,51,${a / 2})`, 'GOAL!');
     }
-    if (label || phase == 'break') {
+    // The waiting screen says it all on the rink: the bands keep the rosters only.
+    const waiting = !phase || phase == 'wait';
+    if (waiting) {
+      // Before the match: the logo, what it waits for, the sides.
+      const n = [0, 1].map(t => [...players.values()].filter(p => p.team == t).length);
+      welcome(
+        (badge ??= logoImage()),
+        label || 'Waiting for a player on each side',
+        players.size ? `Left ${n[0]} · Right ${n[1]}` : '',
+        now,
+      );
+    } else if (label || phase == 'break') {
       veil('#000a');
     }
     c.setTransform(k, 0, 0, k, 0, 0);
@@ -550,7 +565,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       [...players.values()].filter(p => p.table == match?.table),
       you,
       s ? s.score.join(' : ') : '',
-      label,
+      waiting ? '' : label,
       match ?? {},
       L == WIDE,
     );

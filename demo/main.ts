@@ -1,5 +1,6 @@
 import { airHockey } from '../src/client';
 import type { AirHockey } from '../src/client';
+import { logo } from '../src/client/logo';
 import { localSocket } from '../src/local';
 import type { Arena } from '../src/shared/types';
 
@@ -23,6 +24,13 @@ const playing = (on: boolean) => {
 };
 
 let game: AirHockey | undefined;
+
+// The logo, its letters brighter on a dark page: small in the header, big on the join card.
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const paint = () =>
+  document.querySelectorAll('.brand, .logo').forEach(el => (el.innerHTML = logo(dark.matches)));
+dark.addEventListener('change', paint);
+paint();
 
 const syncMode = () => {
   $('url').hidden = fields.mode.value != 'server';
