@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TICK_HZ } from './constants';
 import type { ServerText } from './protocol';
 import { Room } from './room';
@@ -54,10 +54,41 @@ describe('bots', () => {
     const room = new Room({ bots: 20, players: 6 });
     enter(room, 'Ana');
     expect(room.size).toBe(6);
-    expect(enter(room, 'Bob').said).toEqual([{ t: 'full' }]);
+    expect(roster(enter(room, 'Bob').said).filter(p => p.name.startsWith('Bot'))).toHaveLength(4);
+  });
+
+  it('give their seats to players who come into a full room, keeping the teams even', () => {
+    // 1 player and 15 bots: the room is full, of bots.
+    const room = new Room({ bots: 15 });
+    const ana = enter(room, 'Ana');
+    expect(room.size).toBe(16);
+    // Three more players: each one takes a bot's seat, none is turned away.
+    const late = ['Bob', 'Cleo', 'Dan'].map(name => enter(room, name));
+    for (const p of late) {
+      expect(p.said).not.toContainEqual({ t: 'full' });
+    }
+    expect(room.size).toBe(16);
+    const players = roster(ana.said);
+    expect(players.filter(p => !p.name.startsWith('Bot'))).toHaveLength(4);
+    expect(players.filter(p => p.name.startsWith('Bot'))).toHaveLength(12);
+    const sides = [0, 1].map(t => players.filter(p => p.team === t).length);
+    expect(sides).toEqual([8, 8]);
+    // A full room of players still turns the next one away.
+    const full = new Room({ players: 2 });
+    enter(full, 'Ana');
+    enter(full, 'Bob');
+    expect(enter(full, 'Cleo').said).toEqual([{ t: 'full' }]);
+    // The bots that left are not summoned again: the players keep their seats.
+    room.disconnect(late[0].conn);
+    expect(room.size).toBe(15);
   });
 
   it('play a whole match against a player who does not move, up to the podium', () => {
+    // The bots aim a little off at random: a seeded draw, the same match every run.
+    let seed = 7;
+    const random = vi
+      .spyOn(Math, 'random')
+      .mockImplementation(() => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646);
     const room = new Room({ bots: 3, goals: 2, readySec: 0, breakSec: 0.1, endSec: 1 });
     const ana = enter(room, 'Ana');
     let end: Extract<ServerText, { t: 'match' }> | undefined;
@@ -69,5 +100,6 @@ describe('bots', () => {
     expect(end?.ranking?.map(r => r.name).sort()).toEqual(['Ana', 'Bot 1', 'Bot 2', 'Bot 3']);
     // The bots scored: some goals on the podium.
     expect(end!.ranking!.reduce((n, r) => n + r.goals, 0)).toBeGreaterThan(0);
+    random.mockRestore();
   });
 });
