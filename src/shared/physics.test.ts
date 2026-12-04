@@ -213,7 +213,7 @@ describe('clampPaddle', () => {
 
   it('leaves a valid position untouched', () => {
     expect(clampPaddle(0, 300, 200)).toEqual([300, 200]);
-    expect(clampPaddle(1, 1300, 700)).toEqual([1300, 700]);
+    expect(clampPaddle(1, W - 700, 700)).toEqual([W - 700, 700]);
   });
 });
 
@@ -248,11 +248,11 @@ describe('paddles', () => {
   });
 
   it('stop on the target', () => {
-    const p = paddle(1, 1200, 300);
-    p.tx = 1205;
+    const p = paddle(1, W - 800, 300);
+    p.tx = W - 795;
     p.ty = 302;
     step(world(W / 2, H / 2, 0, 0, [p]), DT);
-    expect([p.x, p.y]).toEqual([1205, 302]);
+    expect([p.x, p.y]).toEqual([W - 795, 302]);
     expect(p.vx).toBeCloseTo(5 / DT);
   });
 
@@ -279,7 +279,7 @@ describe('skate (countdown)', () => {
     const w = createWorld('ice', 2, 7);
     const a = paddle(0, 300, 300, 1);
     const b = paddle(1, 3700, 300, 2);
-    [a.tx, a.ty, b.tx, b.ty] = [1700, 1900, 2300, 1900];
+    [a.tx, a.ty, b.tx, b.ty] = [1700, 1900, W * 2 - 1700, 1900];
     w.paddles = [a, b];
     const before = rest(w);
     skate(w, DT);
@@ -289,7 +289,7 @@ describe('skate (countdown)', () => {
       skate(w, DT);
       expect(overlap(w)).toBeLessThan(1e-6);
     }
-    expect([a.x, a.y, b.x, b.y]).toEqual([1700, 1900, 2300, 1900]);
+    expect([a.x, a.y, b.x, b.y]).toEqual([1700, 1900, W * 2 - 1700, 1900]);
     expect(rest(w)).toBe(before);
   });
 
@@ -526,7 +526,7 @@ describe('crease', () => {
       const s = team ? -1 : 1;
       // At the outer ghost: it goes through, a goal for the other team.
       const w = world(W / 2, H / 2 + 132, -s * 1500, 0, wall(team, 200));
-      expect(run(w, 240)).toBe(1 - team);
+      expect(run(w, 360)).toBe(1 - team);
       expect(w.hit).toBe(-1);
       // At the goalie: sent back.
       const g = world(W / 2, H / 2 - 44, -s * 1500, 0, wall(team, 200));

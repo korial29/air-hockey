@@ -67,7 +67,7 @@ describe('predict', () => {
     expect(a.v.paddles.find(q => q.id == OTHER)).toBe(s.paddles[1]);
 
     // A target across the centre line stops at the line, as on the host.
-    let b = draw(p, s, 9 * DT, [1000, 450]);
+    let b = draw(p, s, 9 * DT, [W / 2 + 200, 450]);
     for (let t = 10 * DT; t < 500; t += 16) {
       b = draw(p, s, t);
     }
@@ -400,7 +400,7 @@ describe('predict', () => {
     // At x 1500 the own paddle is on the left half of a size-2 rink: team 0; past W, team 1.
     const s = snap({ x: W, y: H }, [
       { id: ME, x: 1500, y: 1500 },
-      { id: OTHER, x: 2100, y: 300 },
+      { id: OTHER, x: W + 600, y: 300 },
     ]);
     rebase(p, s, ME, 0);
     expect(p.me).toMatchObject({ team: 0 });

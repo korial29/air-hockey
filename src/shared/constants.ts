@@ -1,7 +1,8 @@
 import type { Rules } from './types';
 
 // Field units. The table is landscape: team 0 defends the left goal, team 1 the right one.
-export const W = 2000;
+/** 2.2:1, wider than the 16:9 it was (2000): more room along the play, the same height. */
+export const W = 2500;
 export const H = 1125;
 /** Height of each goal mouth, centred on H / 2. */
 export const GOAL = 380;
@@ -31,9 +32,9 @@ export const INTERP_DELAY = 35;
 
 /**
  * Network fixed point: a coordinate travels as round(v * SCALE) in a Uint16, so up to
- * 65535 / SCALE = 4095 units: the widest rink, W · MAX_SIZE, fits.
+ * 65535 / SCALE = 8191 units: the widest rink, W · MAX_SIZE = 5000, fits.
  */
-export const SCALE = 16;
+export const SCALE = 8;
 
 /** The rink's factor on each side, whatever the players (see layout in arena.ts). */
 export const MAX_SIZE = 2;
