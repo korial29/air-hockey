@@ -71,4 +71,5 @@ export const RULES: Rules = {
   endSec: 15,
   table: 4,
   players: MAX_PLAYERS,
+  bots: 0,
 };

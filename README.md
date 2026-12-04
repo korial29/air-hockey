@@ -29,7 +29,7 @@ Up to 16 players. Past 4, each round turns into a tournament: the players are de
 | `air-hockey/server` | Node WebSocket server (needs `ws`) | Node only |
 | `air-hockey/room` | One game, for any transport you already have (Socket.io…) | Node only |
 
-The budgets (20 KB and 8 KB) are checked in CI on every pull request.
+The budgets (20 KB and 9 KB) are checked in CI on every pull request.
 
 ## Live demo
 
@@ -241,6 +241,7 @@ Every field is optional; missing ones keep their default.
 | `endSec` | `15` | Time the final podium stays on screen. |
 | `table` | `4` | Players per table: past it, each round deals the players to tables played in parallel. |
 | `players` | `16` | Players in a room: the next one is told it is full. |
+| `bots` | `0` | Bots played by the host, on top of the players and within `players`: they join with the first player, balanced across the teams, and leave with the last one. They show on the podium as Bot 1, Bot 2… |
 
 ```ts
 serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });

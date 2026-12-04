@@ -1,5 +1,5 @@
 import { layout, scene } from './arena';
-import { MAX_NAME, RULES, SNAP_EVERY, TICK_HZ } from './constants';
+import { H, MAX_NAME, RULES, SNAP_EVERY, TICK_HZ, W } from './constants';
 import { clampPaddle, createWorld, skate, spawnPoint, standing, step } from './physics';
 import { decodeInput, encodeSnapshot, parseText } from './protocol';
 import type { ClientText, ServerText } from './protocol';
@@ -37,6 +37,11 @@ interface Player {
   /** Stats of the current match; absent until the player is part of one. */
   rank?: Rank;
 }
+
+/** A bot's peer: the host steers it (see steer), it is told nothing. */
+const robot = (): Conn => ({ send() {} });
+/** Ticks between two moves of a bot, a sixth of a second: quick, but no wall. */
+const THINK = TICK_HZ / 6;
 
 /** Ticks run at most this many times per timer callback, so a stalled host does not spiral. */
 const MAX_CATCH_UP = 20;
@@ -128,6 +133,9 @@ export class Room {
    */
   private stats: Rank[] = [];
 
+  /** The bots' peers, while they play (see summon). */
+  private bots = new Set<Conn>();
+
   /** Missing rules fall back to RULES. */
   public constructor(rules: Partial<Rules> = {}) {
     this.rules = { ...RULES, ...rules };
@@ -153,6 +161,10 @@ export class Room {
       const msg = parseText<ClientText>(data);
       if (p === null && msg?.t === 'join') {
         this.join(conn, msg.name);
+        // The first player brings the bots.
+        if (!this.bots.size) {
+          this.summon();
+        }
       } else if (p && msg?.t === 'ping' && typeof msg.n === 'number') {
         conn.send(JSON.stringify({ t: 'pong', n: msg.n } satisfies ServerText));
       }
@@ -180,6 +192,13 @@ export class Room {
     if (p.rank) {
       p.rank.left = true;
     }
+    if (this.bots.size && this.size == this.bots.size) {
+      // The last player left: the bots go with it, and the room is empty again.
+      const bots = [...this.bots];
+      this.bots.clear();
+      bots.forEach(b => this.disconnect(b));
+      return;
+    }
     if (this.size) {
       this.roster();
     } else {
@@ -203,6 +222,9 @@ export class Room {
   public tick(): void {
     if (!this.size) {
       return;
+    }
+    if (this.bots.size && this.ticks % THINK == 0) {
+      this.steer();
     }
     const { phase } = this.m;
     if (phase === 'ready') {
@@ -420,6 +442,44 @@ export class Room {
     }
     this.timer = Math.round((last ? rules.endSec : rules.breakSec) * TICK_HZ);
     this.go(last ? 'end' : 'break', win);
+  }
+
+  /** rules.bots bots join, as many as the room has seats left for. */
+  private summon(): void {
+    for (let i = 1; i <= this.rules.bots && this.size < this.rules.players; i++) {
+      const b = robot();
+      this.bots.add(b);
+      this.peers.set(b, null);
+      this.join(b, `Bot ${i}`);
+    }
+  }
+
+  /**
+   * Each bot plays its table's puck, unless a teammate is nearer to it: then it guards the goal,
+   * between the puck and the goal mouth. Playing it: from behind it, it pushes it at the far goal;
+   * otherwise it goes round the puck to get behind it. A little off target each time, so it can be
+   * beaten.
+   */
+  private steer(): void {
+    const all = this.players();
+    for (const p of all) {
+      if (this.bots.has(p.conn)) {
+        const { puck: k, size } = p.t.world;
+        const d = p.info.team ? -1 : 1;
+        const near = (q: Player) => Math.hypot(k.x - q.paddle.x, k.y - q.paddle.y);
+        const off = () => (Math.random() - 0.5) * 120 * size;
+        const guard = all.some(
+          q => q !== p && q.t === p.t && q.info.team === p.info.team && near(q) < near(p),
+        );
+        const behind = (k.x - p.paddle.x) * d > 60 * size;
+        const [x, y] = guard
+          ? [(p.info.team ? W - 250 : 250) * size, (H / 2) * size + (k.y - (H / 2) * size) / 2]
+          : behind
+            ? [k.x + d * 200 * size, k.y]
+            : [k.x - d * 220 * size, k.y + (p.paddle.y < k.y ? -120 : 120) * size];
+        [p.paddle.tx, p.paddle.ty] = clampPaddle(p.info.team, x + off(), y + off(), size);
+      }
+    }
   }
 
   private join(conn: Conn, name: unknown): void {

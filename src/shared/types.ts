@@ -170,6 +170,11 @@ export interface Rules {
   table: number;
   /** Players in a room: the next one is told it is full. Default MAX_PLAYERS. */
   players: number;
+  /**
+   * Bots played by the host, on top of the players and counted in `players`: they join with the
+   * first player, balanced across the teams like anyone, and leave with the last one. Default 0.
+   */
+  bots: number;
 }
 
 /**
