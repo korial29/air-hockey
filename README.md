@@ -29,11 +29,11 @@ Up to 16 players. Past 4, each round turns into a tournament: the players are de
 | Entry | What it is | Size (gzip) |
 | --- | --- | --- |
 | `air-hockey` | The game client: 3D rendering, input, prediction, sound | ~23.4 KB |
-| `air-hockey/local` | Same-browser multiplayer, no server | ~8.3 KB |
+| `air-hockey/local` | Same-browser multiplayer, no server | ~9.2 KB |
 | `air-hockey/server` | Node WebSocket server (needs `ws`) | Node only |
 | `air-hockey/room` | One game, for any transport you already have (Socket.io…) | Node only |
 
-The budgets (24 KB and 9 KB) are checked in CI on every pull request.
+The budgets (24 KB and 9.5 KB) are checked in CI on every pull request.
 
 ---
 

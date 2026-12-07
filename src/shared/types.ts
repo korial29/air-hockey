@@ -34,6 +34,11 @@ export interface Paddle {
   /** Target the player is pointing at; the paddle moves toward it at PADDLE_MAX_SPEED. */
   tx: number;
   ty: number;
+  /**
+   * Its own top speed, units per second, in place of PADDLE_MAX_SPEED: a bot's hand (see bots.ts),
+   * so its mallet moves at that speed all through a step and hits the puck with it.
+   */
+  top?: number;
 }
 
 /**

@@ -449,10 +449,13 @@ export const step = (w: World, dt: number, host = true): Team | -1 => {
   return goal;
 };
 
-/** Paddle p toward its target for dt, at most PADDLE_MAX_SPEED · size, around the obstacles obs. */
+/**
+ * Paddle p toward its target for dt, at most PADDLE_MAX_SPEED · size (or its own p.top), around
+ * the obstacles obs.
+ */
 const drive = (p: Paddle, w: World, obs: Obstacle[], dt: number): void => {
   const s = w.size;
-  const m = PADDLE_MAX_SPEED * s * dt;
+  const m = (p.top ?? PADDLE_MAX_SPEED * s) * dt;
   const ox = p.x;
   const oy = p.y;
   // Aim at the clamped target so a target across the line still gets the full speed budget.
