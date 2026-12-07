@@ -13,6 +13,7 @@ Read this file before any change. It records the rules agreed while building the
 | `src/shared/arena.ts` | Scenes and obstacles: `obstacles(arena, t, size, count, seed)`, `layout(players)`, `scene()`, `fixed()`, `swirl()`, `draw()` (seeded random) |
 | `src/shared/physics.ts` | Fixed-step physics, shared by the host and the client's prediction |
 | `src/shared/protocol.ts` | Wire format: JSON text frames, binary input and snapshot frames |
+| `src/shared/bots.ts` | The bots: their roles, where they shoot, the hand that moves their mallet (`think`, `move`); `Room.steer` runs them |
 | `src/shared/room.ts` | One match, transport-agnostic: roster, teams, tables, rounds, points, rink size, scenes |
 | `src/server/` | Node `ws` adapter (`air-hockey/server`) and its CLI |
 | `src/room/` | `Room` alone (`air-hockey/room`), for hosts with their own transport: never import `ws` from it |
@@ -38,7 +39,7 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 
 ## Size comes first
 
-- Budgets, gated in CI by `npm run size`: `dist/index.js` ≤ 24 KB gzip, `dist/local.js` ≤ 9 KB. Raise one only when the user agrees (last raised: client from 20 KB for the 3D view; before that, local from 8 KB for the bots; for the obstacle grid, client from 15.5 KB and local from 6.5 KB).
+- Budgets, gated in CI by `npm run size`: `dist/index.js` ≤ 24 KB gzip, `dist/local.js` ≤ 9.5 KB. Raise one only when the user agrees (last raised: local from 9 KB for the bots' new play; before that, client from 20 KB for the 3D view, local from 8 KB for the bots; for the obstacle grid, client from 15.5 KB and local from 6.5 KB).
 - No game library, no 3D library, no runtime dependency, no images, models, fonts or assets: the tables are built from boxes, cylinders and spheres in `three.ts`, the rink surfaces painted on a canvas.
 - WebAssembly and Workers were ruled out for the game itself: the physics is a few circles.
 - Browser bundles are built separately (client and local) and fully minified.
@@ -77,6 +78,7 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 | Crease | A half-disc of radius 300 × size in front of each goal. Only the defender in it nearest the goal (lower id on a tie) stops the puck; the others are ghosts, drawn see-through, the puck goes through them. Computed from positions every sub-step (`solid()` in `physics.ts`). |
 | Match | 3 rounds to 5 goals, all played (one scene each; most rounds won takes the match, the last round's winner on a tie), a "3, 2, 1, PLAY!" countdown (3 s) before each round. |
 | Points | Hit +1 (only when the previous toucher was someone else, or after a serve), goal +20, own goal −10 (last toucher), round won at the player's table +10 per player, match won +30 per player. |
+| Bots | They play like a hand on a mallet, so they glide (the user's call: they used to jump to a new random spot six times a second). Top speed 1300 × size, acceleration 16000 × size, set on the mallet as `Paddle.top`; ×0.6 in defence, so a good shot beats them. A thought every sixth of a second: the role, the puck's velocity (read late, and a little wrong). The bot of a team nearest the puck plays it: it blocks a fast one, shoots a slower one from behind it, straight or off a board, where the opponents and the obstacles leave room; the others keep the goal. A player who stands still is not waited for. Bot matches score 1 to 4 goals a minute at a table. |
 | Uneven teams | The smaller team starts each round with 1 goal per missing player; an upset win multiplies its match bonus by bigger / smaller. |
 | Rink size | √(players at the table / 3), from 1 (up to 3 players) to 2 (12 and more): ×1.63 at 8. Was √(players / 2): at 8 players everything was drawn at half size, unplayable; √(players / 4) then felt cramped (the user's calls). Host pages should give the game all the height they can (`fill`). Puck and paddle radii do not scale; speeds, goals and obstacles do. |
 | Obstacles | 8 − players at the table, from 7 (1 player) down to none from 8 players on, too crowded for them (the user's calls; it used to grow with the players). In mirrored pairs plus a centre mover when odd (1: the centre one alone). |
