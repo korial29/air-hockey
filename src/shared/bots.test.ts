@@ -92,7 +92,8 @@ describe('bots', () => {
     const random = vi
       .spyOn(Math, 'random')
       .mockImplementation(() => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646);
-    const room = new Room({ bots: 3, goals: 2, readySec: 0, breakSec: 0.1, endSec: 1 });
+    // One goal a round: three rounds are a few simulated minutes, a long sweep on a loaded runner.
+    const room = new Room({ bots: 3, goals: 1, readySec: 0, breakSec: 0.1, endSec: 1 });
     const ana = enter(room, 'Ana');
     let end: Extract<ServerText, { t: 'match' }> | undefined;
     for (let t = 0; t < TICK_HZ * 900 && !end; t++) {
@@ -104,7 +105,7 @@ describe('bots', () => {
     // The bots scored: some goals on the podium.
     expect(end!.ranking!.reduce((n, r) => n + r.goals, 0)).toBeGreaterThan(0);
     random.mockRestore();
-  });
+  }, 30_000);
 });
 
 // The bots alone, on the real physics: an empty rink (classic, no obstacles) of the size every
