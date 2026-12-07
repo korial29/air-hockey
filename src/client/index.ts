@@ -19,7 +19,7 @@ import { sound } from './sound';
 import { countdown, hud, pen, stadium, text, veil, surface, welcome } from './render';
 import { scene } from './three';
 import type { Obstacle3D, Spell3D, Thing3D, View3D } from './three';
-import { CH, TALL, TOP, WIDE, fit, frameOf, sample } from './util';
+import { CH, frameOf, sample } from './util';
 import type { Stamped } from './util';
 
 export type { Phase, PlayerInfo, Rank, SocketLike, Team } from '../shared/types';
@@ -33,6 +33,8 @@ const RISE = 700;
 
 /** A round trip is measured every PING ms. */
 const PING = 2000;
+/** The buttons' row at the top, CSS px: the round line beside them, the table below. */
+const NAV = 52;
 /** Inputs go out on the pointer event, at most one per SEND ms; the rest on the next frame. */
 const SEND = 8;
 
@@ -46,12 +48,11 @@ export interface AirHockeyOptions {
   url?: string;
   /** Any WebSocket-like socket, e.g. localSocket('room') from 'air-hockey/local'. */
   socket?: SocketLike;
-  /** Full screen button in the top band, where the browser allows it. Default true. */
+  /** Full screen button in the top right corner, where the browser allows it. Default true. */
   fullscreen?: boolean;
   /**
-   * Fill the container, which sets the room (its width and height): the canvas takes the frame
-   * that draws the rink biggest in it, score bands above and below or on the sides, centred.
-   * Default false: the full width, the height following the aspect.
+   * Fill the container, which sets the room (its width and height): the canvas takes all of it,
+   * the table its full width. Default false: the full width, the height following a 5:3 aspect.
    */
   fill?: boolean;
   /** Sound effects, and their mute button next to the full screen one. Default true. */
@@ -71,22 +72,21 @@ type Listener = [AirHockeyEvent, (payload: unknown) => void];
 export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHockey => {
   const wrap = document.createElement('div');
   const root = wrap.attachShadow({ mode: 'open' });
-  // The canvas keeps its W × CH aspect in full screen too, centred on the dark background: its
-  // bounding rect stays the drawn area, which the pointer mapping relies on. A phone on its side
-  // (a landscape screen at most 500 px high) gets the WIDE aspect instead: the frame follows it.
+  // Any aspect: the table spans the canvas width, the score and the rosters go in the top corners.
+  // Without fill the canvas is 5:3, a phone on its side (a landscape screen at most 500 px high)
+  // 2.6:1; with fill, and in full screen, it takes the whole box.
   root.innerHTML =
     `<style>div{position:relative}canvas{display:block;width:100%;aspect-ratio:${W}/${CH};touch-action:none;border-radius:16px}` +
-    `nav{position:absolute;right:1%;height:clamp(24px,9%,40px);top:calc(${(50 * TOP) / CH}% - clamp(12px,4.5%,20px));display:flex;flex-direction:row-reverse;gap:6px}` +
+    `nav{position:absolute;right:6px;top:6px;height:${NAV - 12}px;display:flex;flex-direction:row-reverse;gap:6px}` +
     `button{height:100%;aspect-ratio:1;padding:0;border:0;border-radius:8px;background:#fff2;color:#fff;cursor:pointer}` +
     `button:hover{background:#fff4}button:focus-visible{outline:2px solid #fff}svg{width:70%;height:70%}` +
-    `:host(:fullscreen){display:flex;align-items:center;justify-content:center;background:#08131d}` +
-    `:host(:fullscreen) div{width:min(100vw,100vh * ${W / CH})}:host(:fullscreen) canvas{border-radius:0}` +
-    `@media (orientation:landscape) and (max-height:500px){canvas{aspect-ratio:${WIDE.w}/${WIDE.h}}nav{top:auto;bottom:2%}` +
-    `:host(:fullscreen) div{width:min(100vw,100vh * ${WIDE.w / WIDE.h})}}` +
+    `@media (orientation:landscape) and (max-height:500px){canvas{aspect-ratio:2.6}}` +
+    `:host(:fullscreen){background:#08131d}:host(:fullscreen) canvas{border-radius:0}` +
     // A phone held upright: the landscape rink would be a strip, the paddles too small to steer.
     `p{display:none;position:absolute;inset:0;margin:0;place-content:center;border-radius:16px;background:#08131de6;color:#fff;font:600 18px system-ui,sans-serif}` +
     `@media (orientation:portrait) and (pointer:coarse) and (max-width:600px){p{display:grid}}` +
-    (opts.fill ? ':host{display:flex;align-items:center;justify-content:center;height:100%}' : '') +
+    (opts.fill ? ':host{display:block;height:100%}' : '') +
+    `:host(:fullscreen) div,div.fill{height:100%}:host(:fullscreen) canvas,.fill canvas{height:100%;aspect-ratio:auto}` +
     `</style>` +
     `<div><canvas></canvas><nav><button type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path/></svg></button>` +
     `<button type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path/></svg></button></nav><p>Turn your phone sideways</p></div>`;
@@ -103,15 +103,16 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   canvas.style.position = 'relative';
   canvas.before(glc);
   const g3 = scene(glc, arena => surface(arena, 2048));
-  const place3d = () => g3?.resize(canvas.width, canvas.height, L);
+  // The table below the round line and the buttons.
+  const place3d = () => g3?.resize(canvas.width, canvas.height, NAV / (canvas.clientHeight || 1));
 
   const listeners = new Set<Listener>();
   const emit = (event: AirHockeyEvent, payload?: unknown) =>
     listeners.forEach(([e, cb]) => (e == event ? cb(payload) : 0));
 
   const buf: Stamped[] = [];
-  /** Where the rink sits on the canvas: TALL, or WIDE on a phone on its side (see the style). */
-  let L = TALL;
+  /** The canvas in field units, the rink centred on it. */
+  let L = frameOf(W / CH);
   let players = new Map<number, PlayerInfo>();
   let you = -1;
   /** Pointer, clamped to the own half: the own paddle's target. */
@@ -301,25 +302,16 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   );
   document.addEventListener('fullscreenchange', syncFull, ac);
 
-  const box = root.querySelector('div')!;
+  if (opts.fill) {
+    root.querySelector('div')!.className = 'fill';
+  }
   const ro = new ResizeObserver(() => {
-    if (opts.fill) {
-      // The frame drawing the rink (W units wide in both) biggest in the room, and its width.
-      const [F, z] = fit(wrap.clientWidth, wrap.clientHeight);
-      box.style.width = F.w * z + 'px';
-      canvas.style.aspectRatio = F.w + '/' + F.h;
-      // On the sides, the buttons go to the foot of the right band, clear of the score.
-      root.querySelector('nav')!.style.cssText = F == WIDE ? 'top:auto;bottom:2%' : '';
-    }
-    L = canvas.clientHeight ? frameOf(canvas.clientWidth / canvas.clientHeight) : TALL;
+    L = frameOf(canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : W / CH);
     canvas.width = canvas.clientWidth * devicePixelRatio;
     canvas.height = (canvas.width * L.h) / L.w;
     place3d();
   });
   ro.observe(canvas);
-  if (opts.fill) {
-    ro.observe(wrap);
-  }
 
   const draw = (c: CanvasRenderingContext2D, now: number) => {
     const k = canvas.width / L.w;
@@ -538,11 +530,11 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       s ? s.score.join(' : ') : '',
       waiting ? '' : label,
       match ?? {},
-      L == WIDE,
+      L.h,
+      (NAV * devicePixelRatio) / k,
     );
     if (phase == 'end' && !label) {
-      // W × CH, scaled to the canvas height and centred: on WIDE, the bands still show the score,
-      // the rink between them goes dark.
+      // W × CH, scaled to the canvas height and centred, dark on the sides.
       c.fillStyle = '#08131d';
       c.fillRect(L.x, 0, L.w - 2 * L.x, L.h);
       const z = (k * L.h) / CH;

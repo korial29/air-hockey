@@ -68,17 +68,14 @@
       #leave {
         margin-left: auto;
       }
-      /* Takes the height left under the header; the canvas is W × CH field units (2500 × 1500
-         with its HUD bands), so the game is as wide as that box, or as its height allows. */
+      /* Takes the height left under the header, all of it (fill): the table spans its width. */
       #play {
         flex: 1 1 0;
         min-height: 0;
-        container-type: size;
         display: grid;
-        place-items: center;
       }
       #game {
-        width: min(100cqw, 100cqh * 2500 / 1500);
+        min-height: 0;
       }
       form {
         display: flex;
@@ -194,8 +191,7 @@
       [hidden] {
         display: none !important;
       }
-      /* A phone on its side, in a game: the game gets the whole screen, in its wide frame (the
-         rink full height, the HUD bands beside it: 2930 × 1125 field units). */
+      /* A phone on its side, in a game: the game gets the whole screen. */
       @media (orientation: landscape) and (max-height: 500px) {
         .playing main {
           padding: 0;
@@ -203,9 +199,6 @@
         }
         .playing header {
           display: none;
-        }
-        #game {
-          width: min(100cqw, 100cqh * 2930 / 1125);
         }
       }
     </style>

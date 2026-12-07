@@ -20,7 +20,7 @@ Up to 16 players. Past 4, each round turns into a tournament: the players are de
 
 ![Round 2 at sea: rippling water inside a ship's rail, a vortex of foam, a shark by the centre rope, the gold doubloon puck](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-sea.jpg)
 
-![Round 3 in the desert: matt sand inside sandstone boards, a whirlwind of sand, a genie by the zellige star](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-desert.jpg)
+![Round 3 in the desert: matt sand inside sandstone boards, whirlwinds of sand, the zellige star at the centre](https://raw.githubusercontent.com/korial29/air-hockey/master/docs/screenshot-desert.jpg)
 
 ## Framework-agnostic, light to add
 
@@ -127,7 +127,7 @@ Text frames are JSON (`join`, and a `ping` every 2 s the room answers with a `po
 
 ### Sizing
 
-The simplest is to give the game a box and let it fill it: with `fill: true` the container sets both the width and the height, and the game draws the rink as big as it fits in it. In a box wider than it is tall (a page on a laptop, under a header) the score and the rosters go beside the rink, which then takes the full height.
+The simplest is to give the game a box and let it fill it: with `fill: true` the container sets both the width and the height, and the canvas takes all of it. The table spans the full width (drawn up to twice as wide as true on a wide screen), the score and the rosters sit in the top corners, beside the far end of the table. The bigger the box, the better the game reads: a page of its own, or full screen, is best.
 
 ```ts
 airHockey(el, { name: 'Ana', socket, fill: true });
@@ -140,22 +140,12 @@ airHockey(el, { name: 'Ana', socket, fill: true });
 }
 ```
 
-Without `fill`, the game fills the width of its container and keeps its aspect ratio (5:3, score band and rosters included). Give the container a width; to fit a screen, cap it by the height too:
+Without `fill`, the game fills the width of its container and keeps a 5:3 aspect ratio, 2.6:1 on a landscape screen at most 500 px high (a phone on its side). Give the container a width; to fit a screen, cap it by the height too:
 
 ```css
 #game {
-  max-width: calc((100dvh - 100px) * 4 / 3);
+  max-width: calc((100dvh - 100px) * 5 / 3);
   margin: 0 auto;
-}
-```
-
-On a landscape screen at most 500 px high (a phone on its side) the game switches to a wide frame, 2930 × 1125 (about 2.6:1): the rink fills the height, the score and the rosters go beside it. Let the container grow to that ratio there:
-
-```css
-@media (orientation: landscape) and (max-height: 500px) {
-  #game {
-    max-width: calc(100dvh * 2930 / 1125);
-  }
 }
 ```
 
@@ -179,7 +169,7 @@ Mounts the game and joins. Returns `{ on, destroy }`.
 | `url` | `string` | — | WebSocket URL, room in the path. Ignored when `socket` is given. |
 | `socket` | `SocketLike` | — | Any WebSocket-like object, e.g. `localSocket('room')`. |
 | `fullscreen` | `boolean` | `true` | Show the full-screen button (hidden anyway where the browser does not allow it). |
-| `fill` | `boolean` | `false` | Fill the container (give it a width and a height): the rink is drawn as big as it fits, the score bands on the sides when the container is height-bound. |
+| `fill` | `boolean` | `false` | Fill the container (give it a width and a height): the canvas takes all of it, the table its full width. |
 | `sound` | `boolean` | `true` | Synthesised sound effects (no files) and their mute button. |
 
 ### Events

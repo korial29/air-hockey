@@ -1,22 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PlayerInfo, Rank, Snapshot } from '../shared/types';
-import { W } from '../shared/constants';
-import {
-  BOT,
-  CH,
-  SIDE,
-  TALL,
-  TOP,
-  WIDE,
-  byTeam,
-  fit,
-  flow,
-  frameOf,
-  podium,
-  rnd,
-  sample,
-  shown,
-} from './util';
+import { H, W } from '../shared/constants';
+import { BOT, CH, TOP, byTeam, frameOf, podium, rnd, sample, shown } from './util';
 
 const snap = (x: number, paddles: { id: number; x: number; y: number }[] = []): Snapshot => ({
   tick: 0,
@@ -25,39 +10,18 @@ const snap = (x: number, paddles: { id: number; x: number; y: number }[] = []): 
   paddles,
 });
 
-describe('frames', () => {
-  it('frames the rink 2.2:1 with its bands, 5:3', () => {
+describe('frameOf', () => {
+  it('keeps the podium box 5:3', () => {
     expect(CH).toBe(TOP + 1125 + BOT);
     expect(W / CH).toBeCloseTo(5 / 3);
-    expect(WIDE).toEqual({ x: SIDE, y: 0, w: W + 2 * SIDE, h: 1125 });
   });
 
-  it('picks WIDE for a canvas as wide as a phone on its side, TALL otherwise', () => {
-    expect(WIDE.w / WIDE.h).toBeCloseTo(2.6, 2);
-    expect(frameOf(844 / 390)).toBe(WIDE);
-    expect(frameOf(800 / 360)).toBe(WIDE);
-    expect(frameOf(4 / 3)).toBe(TALL);
-    expect(frameOf(1.5)).toBe(TALL);
-  });
-
-  it('fits the frame that draws the rink biggest in a room', () => {
-    // A wide page: 1600 × 600 CSS px left for the game, height-bound.
-    const [F, z] = fit(1600, 600);
-    expect(F).toBe(WIDE);
-    expect(z).toBeCloseTo(600 / WIDE.h);
-    // The rink a third bigger than in TALL there (H / CH of the height).
-    expect((z * W) / (fit(600 * (W / CH), 600)[1] * W)).toBeCloseTo(CH / WIDE.h);
-    // Width-bound: TALL, the full width.
-    expect(fit(800, 900)).toEqual([TALL, 800 / W]);
-    // Never past the room.
-    for (const [w, h] of [
-      [1000, 700],
-      [300, 900],
-      [2400, 500],
-    ]) {
-      const [G, k] = fit(w, h);
-      expect(G.w * k).toBeLessThanOrEqual(w + 1e-9);
-      expect(G.h * k).toBeLessThanOrEqual(h + 1e-9);
+  it('is W wide and as tall as the aspect, the rink centred', () => {
+    for (const a of [4 / 3, 16 / 9, 844 / 390]) {
+      const F = frameOf(a);
+      expect(F.w).toBe(W);
+      expect(F.w / F.h).toBeCloseTo(a);
+      expect(F.y * 2 + H).toBeCloseTo(F.h);
     }
   });
 });
@@ -144,30 +108,6 @@ describe('podium', () => {
     const r = [rank(1, 1), rank(2, 5)];
     podium(r);
     expect(r.map(p => p.id)).toEqual([1, 2]);
-  });
-});
-
-describe('flow', () => {
-  it('fills rows left to right and wraps', () => {
-    expect(flow([3, 4, 2, 5], 8, 3)).toEqual([
-      [0, 0],
-      [3, 0],
-      [0, 1],
-      [2, 1],
-    ]);
-  });
-
-  it('stops at the last row, and gives an oversized item a row of its own', () => {
-    expect(flow([3, 4, 2, 5], 8, 1)).toEqual([
-      [0, 0],
-      [3, 0],
-    ]);
-    expect(flow([12, 1], 8, 2)).toEqual([
-      [0, 0],
-      [0, 1],
-    ]);
-    expect(flow([], 8, 2)).toEqual([]);
-    expect(flow([1], 8, 0)).toEqual([]);
   });
 });
 

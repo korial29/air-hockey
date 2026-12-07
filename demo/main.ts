@@ -47,6 +47,7 @@ const join = () => {
   const url = fields.url.value;
   game = airHockey($('game'), {
     name,
+    fill: true,
     ...(server ? { url } : { socket: localSocket('demo', { ...rules, bots: +fields.bots.value }) }),
   });
   status.textContent = server ? `Playing on ${url}` : 'Playing locally';
