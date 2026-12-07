@@ -403,13 +403,13 @@ describe('airHockey', () => {
     });
     send({ phase: 'play', round: 2, rounds: 3, goals: 10, wins: [1, 0] });
     expect(draw()).toEqual(
-      expect.arrayContaining(['4 : 2', 'Round 2/3 · 1–0 · first to 10', 'Left', 'Right']),
+      expect.arrayContaining(['4', '2', 'Round 2/3 · 1–0 · first to 10', 'Left', 'Right']),
     );
-    // HUD in the bands, outside the rink [TOP, TOP + 1125]; paddle names on the rink.
-    expect(y('4 : 2')).toBeLessThan(TOP);
-    expect(y('Round 2/3 · 1–0 · first to 10')).toBeLessThan(TOP);
-    expect(y('Left')).toBeGreaterThan(TOP + 1125);
-    expect(y('Right')).toBeGreaterThan(TOP + 1125);
+    expect(texts).not.toContain('4 : 2');
+    // The round line beside the buttons, each team in its top corner under them, beside the far
+    // end of the table (a 300 px canvas: the buttons' row is a big part of it).
+    expect(y('Round 2/3 · 1–0 · first to 10')).toBeLessThan(y('Left'));
+    expect(y('Left')).toBe(y('Right'));
     // The own mallet carries no name (it is the one in front of the player): the HUD's only.
     expect(texts.filter(t => t == 'Ana')).toHaveLength(1);
     expect(last().paddles).toEqual([expect.objectContaining({ x: 400, y: 450, color: '#f00' })]);
@@ -425,8 +425,9 @@ describe('airHockey', () => {
       ranking,
     });
     expect(draw()).toEqual(expect.arrayContaining(['Left wins round 2', 'Left 2 – 0 Right']));
-    expect(y('Left wins round 2')).toBeLessThan(TOP);
-    expect(y('Left 2 – 0 Right')).toBeLessThan(TOP);
+    // Over the far half of the table.
+    expect(y('Left wins round 2')).toBeCloseTo(1500 * 0.3);
+    expect(y('Left 2 – 0 Right')).toBeLessThan(1500 / 2);
 
     send({ phase: 'end', round: 2, wins: [2, 0], winner: 0, ranking });
     // Title, winners, podium (step numbers, goals, names), medals, points ranking.
@@ -584,12 +585,12 @@ describe('airHockey', () => {
     expect(at(1000)).toEqual([]);
     send('ready', 3000);
     expect(at(1000)).toEqual(['3', '3']);
-    // The round line stays in the top band.
+    // The round line stays at the top.
     expect(texts).toContain('Round 1/3 · 0–0 · first to 10');
     // Big, over the rink centre: on a 300 px canvas (0.15 px per unit), some 70 px tall.
     /** Canvas px of the label (drawn after its shadow) at time t. */
     const size = (t: number) => (at(t), texts.at.filter(([s]) => OVERLAY.includes(s)).at(-1)![2]);
-    expect(texts.ys.get('3')).toBeCloseTo(TOP + 1125 / 2);
+    expect(texts.ys.get('3')).toBeCloseTo(1500 / 2);
     expect(size(1000)).toBeGreaterThan(60);
     // Pops in big, settles, then swells and fades out within its second.
     expect(size(1000)).toBeGreaterThan(size(1300));
@@ -923,7 +924,7 @@ describe('airHockey', () => {
     quiet.destroy();
   });
 
-  it('fills its container with the frame that draws the rink biggest', () => {
+  it('fills its container: the canvas takes the whole box, whatever its shape', () => {
     let resized = () => {};
     vi.stubGlobal(
       'ResizeObserver',
@@ -936,23 +937,21 @@ describe('airHockey', () => {
       },
     );
     const game = airHockey(document.body, { name: 'Ana', socket: fakeSocket(), fill: true });
-    const wrap = document.body.lastElementChild as HTMLElement;
-    const root = wrap.shadowRoot!;
-    expect(root.querySelector('style')!.textContent).toContain(':host{display:flex;');
-    const box = root.querySelector('div')!;
+    const root = (document.body.lastElementChild as HTMLElement).shadowRoot!;
+    expect(root.querySelector('style')!.textContent).toContain(':host{display:block;height:100%}');
+    expect(root.querySelector('div')!.className).toBe('fill');
     const canvas = root.querySelector<HTMLCanvasElement>('canvas:last-of-type')!;
-    // A wide page: height-bound, the score bands go on the sides.
-    Object.defineProperties(wrap, { clientWidth: { value: 1600 }, clientHeight: { value: 600 } });
+    // A browser window: 1600 × 800 CSS px, all of it.
+    Object.defineProperties(canvas, { clientWidth: { value: 1600 }, clientHeight: { value: 800 } });
     resized();
-    expect(box.style.width).toBe((2930 * 600) / 1125 + 'px');
-    expect(canvas.style.aspectRatio.replace(/ /g, '')).toBe('2930/1125');
-    expect(root.querySelector('nav')!.style.bottom).toBe('2%');
+    expect([canvas.width, canvas.height]).toEqual([1600, 800]);
     game.destroy();
     // Without fill, the page sets the width: nothing is forced.
     airHockey(document.body, { name: 'Ana', socket: fakeSocket() }).destroy();
+    expect(document.body.querySelector('div')).toBeNull();
   });
 
-  it('fills a phone on its side: the rink full height, the HUD in a band on each side', () => {
+  it('fills a phone on its side: the HUD in the top corners', () => {
     const texts = fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
@@ -972,7 +971,7 @@ describe('airHockey', () => {
     const root = document.body.firstElementChild!.shadowRoot!;
     // The style gives the canvas that aspect on a landscape screen at most 500 px high.
     expect(root.querySelector('style')!.textContent).toContain(
-      '@media (orientation:landscape) and (max-height:500px){canvas{aspect-ratio:2930/1125}',
+      '@media (orientation:landscape) and (max-height:500px){canvas{aspect-ratio:2.6}}',
     );
     const canvas = root.querySelector<HTMLCanvasElement>('canvas:last-of-type')!;
     Object.defineProperties(canvas, {
@@ -992,8 +991,10 @@ describe('airHockey', () => {
     send({ phase: 'wait', round: 0, wins: [0, 0] });
     texts.length = 0;
     frame(0);
-    // On the waiting screen over the rink, which starts at the top of the canvas, under the logo.
-    expect(texts.ys.get('Waiting for a player on each side')).toBeCloseTo(1125 * 0.7);
+    // On the waiting screen over the rink, centred on the canvas (taller than it), under the logo.
+    expect(texts.ys.get('Waiting for a player on each side')).toBeCloseTo(
+      (W * 324) / 844 / 2 + 1125 * 0.2,
+    );
     expect(texts).toContain('Left 1 · Right 1');
 
     socket.onmessage!({
@@ -1007,13 +1008,12 @@ describe('airHockey', () => {
     send({ phase: 'play', round: 2, rounds: 3, goals: 10, wins: [1, 0] });
     texts.length = 0;
     frame(0);
-    // Each score on its own, the round and the target at the foot of the left band.
+    // Each score on its own, in its corner; the round line between them.
     expect(texts).toEqual(
-      expect.arrayContaining(['Left', 'Right', '4', '2', 'Round 2/3', 'first to 10']),
+      expect.arrayContaining(['Left', 'Right', '4', '2', 'Round 2/3 · 1–0 · first to 10']),
     );
     expect(texts).not.toContain('4 : 2');
-    expect(texts.ys.get('Left')).toBeLessThan(100);
-    expect(texts.ys.get('first to 10')).toBeGreaterThan(1000);
+    expect(texts.ys.get('Left')).toBeLessThan(250);
     game.destroy();
     vi.unstubAllGlobals();
   });

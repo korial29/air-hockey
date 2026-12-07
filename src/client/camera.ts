@@ -1,7 +1,6 @@
 // The player's eyes over the table: pure maths, no DOM, unit-tested. Base units: the rink is
 // W × H whatever its size, its centre at the origin; x → X, y → Z, height → Y.
 import { H, W } from '../shared/constants';
-import type { Frame } from './util';
 
 export type V3 = [number, number, number];
 export type M4 = Float32Array;
@@ -19,8 +18,10 @@ const BACKOFF = 200;
 const AIM = 0.2;
 /** Focal length: a 57° vertical field of view, before the fit zooms it. */
 const FOCAL = 1 / Math.tan(0.5);
-/** How much wider than true the table may be drawn (see camera). */
-const STRETCH = 1.35;
+/** How much wider than true the table may be drawn at most (see camera). */
+const STRETCH = 2;
+/** The canvas foot left free, a fraction of its height. */
+const FOOT = 0.02;
 const NEAR = 200;
 const FAR = 20000;
 
@@ -71,12 +72,12 @@ export interface Camera {
 
 /**
  * The eyes of a player of that team, standing behind their own goal (the left one for team 0) and
- * looking down the table, on a canvas of aspect w / h framed by L: the table, boards included,
- * fills the canvas between the round label and the bottom band. Seen down its length the table is
- * height-bound, a narrow trapezoid on a landscape screen: it is drawn up to STRETCH times wider
- * than true where the width allows (the pointer follows: see unproject).
+ * looking down the table, on a canvas of aspect w / h: the table, boards included, spans the full
+ * width, and fits between top (a fraction of the height, under the round line) and the foot. Seen
+ * down its length the table is a trapezoid much wider than tall: on a landscape screen it is drawn
+ * up to STRETCH times wider than true to reach the edges (the pointer follows: see unproject).
  */
-export const camera = (team: number, w: number, h: number, L: Frame): Camera => {
+export const camera = (team: number, w: number, h: number, top: number): Camera => {
   const s = team ? -1 : 1;
   const eye: V3 = [-s * (W / 2 + BACKOFF), EYE, 0];
   const fw = norm(sub([s * (W / 2) * AIM, 0, 0], eye));
@@ -110,9 +111,9 @@ export const camera = (team: number, w: number, h: number, L: Frame): Camera => 
     Math.min(...pts.map(p => p[k])),
     Math.max(...pts.map(p => p[k])),
   ]);
-  const ry = [L.y ? L.y + H + 20 : L.h * 0.97, L.y ? L.y + 25 : L.h * 0.05].map(
-    y => 1 - (2 * y) / L.h,
-  );
+  // Clip-space y of the foot and the top of the room the table has.
+  const ry = [2 * FOOT - 1, 1 - 2 * top];
+  // Full width, true to shape when the height allows; else squeezed in height, up to STRETCH.
   const sy = Math.min(2 / (x1 - x0), (ry[1] - ry[0]) / (y1 - y0));
   const sx = Math.min(sy * STRETCH, 2 / (x1 - x0));
   const fit: Camera['fit'] = [

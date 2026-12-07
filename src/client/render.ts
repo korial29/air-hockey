@@ -3,7 +3,7 @@
 import { CREASE, GOAL, H, W } from '../shared/constants';
 import type { PlayerInfo, Rank, Team } from '../shared/types';
 import type { MatchState } from './index';
-import { BOT, CH, SIDE, TOP, byTeam, flow, podium, rnd, shown } from './util';
+import { CH, byTeam, podium, rnd, shown } from './util';
 
 let c: CanvasRenderingContext2D;
 /** Base font size in field units, never under 12 CSS px. */
@@ -362,9 +362,9 @@ export const surface = (arena: string, px: number): HTMLCanvasElement => {
   return img;
 };
 
-/** Covers the rink (in rink coordinates) with color, label in the middle. */
+/** Covers the canvas (in rink coordinates, the rink centred on it) with color, label in the middle. */
 export const veil = (color: string, label = '') => {
-  rect(0, 0, W, H, color);
+  rect(0, -H, W, H * 3, color);
   text(label, W / 2 + 5, H / 2 + 5, f * 2, 'center', '#0006');
   text(label, W / 2, H / 2, f * 2);
 };
@@ -374,7 +374,7 @@ export const veil = (color: string, label = '') => {
  * then what the match waits for and how many stand on each side.
  */
 export const welcome = (logo: HTMLImageElement, say: string, teams: string, now: number) => {
-  rect(0, 0, W, H, '#08131dcc');
+  rect(0, -H, W, H * 3, '#08131dcc');
   const w = Math.min(W * 0.55, H * 1.3);
   if (logo.complete && logo.naturalWidth) {
     c.drawImage(logo, (W - w) / 2, H * 0.1 + Math.sin(now / 600) * H * 0.01, w, (w * 3) / 8);
@@ -424,63 +424,14 @@ const result = ({ round, winner, won, table = 0, boards, wins = [0, 0] }: Partia
 const at = ({ table, boards }: Partial<MatchState>) =>
   boards ? ` · table ${(table ?? 0) + 1}/${boards.length}` : '';
 
-/**
- * Each team in its band beside its goal (WIDE, a phone on its side): its score, a dot per round
- * (lit for each one won), its roster; the round and the target at the foot of the left band (the
- * full screen button sits at the foot of the right one); the messages over the rink, on a dark
- * pill that reads on the ice as on the sand.
- */
-const bands = (
-  players: PlayerInfo[],
-  you: number,
-  score: string,
-  label: string,
-  m: Partial<MatchState>,
-) => {
-  const { phase, round = 0, rounds = 0, goals, wins = [0, 0] } = m;
-  const lh = f * 1.1;
-  const on = phase == 'play' || phase == 'ready';
-  // Rows left for names under the dots, above the foot lines.
-  const rows = Math.max(1, Math.floor((H - f * 9) / lh));
-  byTeam(players).forEach((team, t) => {
-    const x0 = t ? SIDE + W : 0;
-    const cx = x0 + SIDE / 2;
-    text(side(t as Team), cx, f, f, 'center', '#fff8');
-    text(score.split(' : ')[t] ?? '', cx, f * 3.2, Math.max(f * 2.5, 90), 'center');
-    for (let i = 0; i < rounds; i++) {
-      circle(cx + (i - (rounds - 1) / 2) * f, f * 5.2, f / 3, i < wins[t] ? '#fc3' : '#fff3');
-    }
-    team.forEach((p, i) => {
-      const y = f * 6.6 + i * lh;
-      if (i < rows - 1 || team.length == rows) {
-        circle(x0 + f * 0.7, y, f / 3, p.color);
-        text(p.name, x0 + f * 1.3, y, f, 'left', p.id == you ? '#fc3' : '#fff', SIDE - f * 1.6);
-      } else if (i == rows - 1) {
-        text(`+${team.length - i}`, x0 + f * 1.3, y, f, 'left', '#fff8');
-      }
-    });
-  });
-  if (on) {
-    text(`Round ${round}/${rounds}`, SIDE / 2, H - f * 2.2, f, 'center', '#fffb', SIDE - f / 2);
-    text(`first to ${goals}${at(m)}`, SIDE / 2, H - f, f, 'center', '#fffb', SIDE - f / 2);
-  }
-  const pill = (s: string, y: number, size: number) => {
-    const w = width(s, size) + size;
-    rect(SIDE + (W - w) / 2, y - size * 0.8, w, size * 1.6, '#08131dcc');
-    text(s, SIDE + W / 2, y, size, 'center', label ? '#fc3' : '#fff', W - f);
-  };
-  const [say, sub] = label || phase != 'break' ? [label] : result(m);
-  if (say) {
-    pill(say, H * 0.3, Math.max(f * 1.3, 60));
-  }
-  if (sub) {
-    pill(sub, H * 0.3 + Math.max(f * 2.4, 110), f);
-  }
-};
+/** A team's column, in a top corner of the canvas: beside the far end of the table, never over it. */
+const COL = 440;
 
 /**
- * Score and round line in the band above the rink, team rosters in the band below; on WIDE, the
- * bands beside the rink instead (see bands).
+ * Each team in its top corner, under the buttons (from top): its score, a dot per round (lit for
+ * each one won), its roster, down to half the canvas height. The round line between them, the
+ * messages over the rink on a dark pill that reads on the ice as on the sand. Canvas units: W
+ * wide, h high.
  */
 export const hud = (
   players: PlayerInfo[],
@@ -488,59 +439,54 @@ export const hud = (
   score: string,
   label: string,
   m: Partial<MatchState>,
-  wide = false,
+  h: number,
+  top: number,
 ) => {
-  if (wide) {
-    bands(players, you, score, label, m);
-    return;
-  }
-  const { phase, round = 0, rounds, goals, wins = [0, 0] } = m;
-  const brk = phase == 'break';
-  const [won, sub] = result(m);
-  text(brk ? won : score, W / 2, TOP * 0.36, Math.max(f * 1.5, 90), 'center', '#fff', W - f * 2);
-  text(
-    label ||
-      (brk
-        ? sub
-        : phase == 'play' || phase == 'ready'
-          ? `Round ${round}/${rounds} · ${wins.join('–')} · first to ${goals}${at(m)}`
-          : ''),
-    W / 2,
-    TOP * 0.8,
-    Math.max(f, 45),
-    'center',
-    label ? '#fc3' : '#fffb',
-    W - f,
-  );
-  // Left team from the left edge, Right team mirrored from the right edge, dots outside.
+  const { phase, round = 0, rounds = 0, goals, wins = [0, 0] } = m;
   const lh = f * 1.1;
-  const teams = byTeam(players).map((team, t) => {
-    const ws = [side(t as Team), ...team.map(p => p.name)].map(
-      (s, i) => width(s, f) + f * (i ? 1.6 : 0.7),
-    );
-    return [team, ws, flow(ws, W / 2 - f * 3, Math.max(1, Math.floor(BOT / lh - 0.2)))] as const;
-  });
-  // Rows in use, centred in the band.
-  const used = Math.max(...teams.map(([, , at]) => at[at.length - 1][1])) + 1;
-  const y0 = TOP + H + (BOT - used * lh + lh) / 2;
-  teams.forEach(([team, ws, at], t) => {
-    const put = (s: string, x: number, row: number, color = '#fff8', max?: number) =>
-      text(s, t ? W - x : x, y0 + row * lh, f, t ? 'right' : 'left', color, max);
-    at.forEach(([x, row], i) => {
-      const p = team[i - 1];
-      x += f / 2;
-      if (p) {
-        circle(t ? W - x - f / 3 : x + f / 3, y0 + row * lh, f / 3, p.color);
-        put(p.name, x + f * 0.9, row, p.id == you ? '#fc3' : '#fff', W / 2 - f * 4);
-      } else {
-        put(side(t as Team), x, row);
+  // Rows for names under the dots, down to half the height.
+  const rows = Math.max(1, Math.floor((h / 2 - top - f * 5.6) / lh));
+  byTeam(players).forEach((team, t) => {
+    const x0 = t ? W - COL : 0;
+    const cx = x0 + COL / 2;
+    text(side(t as Team), cx, top + f, f, 'center', '#fff8');
+    text(score.split(' : ')[t] ?? '', cx, top + f * 3, Math.max(f * 2.5, 90), 'center');
+    for (let i = 0; i < rounds; i++) {
+      circle(cx + (i - (rounds - 1) / 2) * f, top + f * 4.8, f / 3, i < wins[t] ? '#fc3' : '#fff3');
+    }
+    team.forEach((p, i) => {
+      const y = top + f * 6.2 + i * lh;
+      if (i < rows - 1 || team.length == rows) {
+        circle(x0 + f * 1.2, y, f / 3, p.color);
+        text(p.name, x0 + f * 1.8, y, f, 'left', p.id == you ? '#fc3' : '#fff', COL - f * 2.4);
+      } else if (i == rows - 1) {
+        text(`+${team.length - i}`, x0 + f * 1.8, y, f, 'left', '#fff8');
       }
     });
-    const [x, row] = at[at.length - 1];
-    if (at.length < ws.length) {
-      put(`+${ws.length - at.length}`, x + ws[at.length - 1] + f / 2, row);
-    }
   });
+  if (phase == 'play' || phase == 'ready') {
+    text(
+      `Round ${round}/${rounds} · ${wins.join('–')} · first to ${goals}${at(m)}`,
+      W / 2,
+      top / 2,
+      f,
+      'center',
+      '#fffb',
+      W - 2 * COL,
+    );
+  }
+  const pill = (s: string, y: number, size: number) => {
+    const w = Math.min(width(s, size) + size, W - f);
+    rect((W - w) / 2, y - size * 0.8, w, size * 1.6, '#08131dcc');
+    text(s, W / 2, y, size, 'center', label ? '#fc3' : '#fff', W - f * 2);
+  };
+  const [say, sub] = label || phase != 'break' ? [label] : result(m);
+  if (say) {
+    pill(say, h * 0.3, Math.max(f * 1.3, 60));
+  }
+  if (sub) {
+    pill(sub, h * 0.3 + Math.max(f * 2.4, 110), f);
+  }
 };
 
 /** End of match, full canvas: stadium at night, podium of the top scorers, points ranking. */

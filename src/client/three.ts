@@ -9,7 +9,6 @@ import type { Arena, Obstacle } from '../shared/types';
 import { BH, BT, CAP, camera, cross, mul, norm, project, sub, unproject } from './camera';
 import type { Camera, M4, V3 } from './camera';
 import { rnd } from './util';
-import type { Frame } from './util';
 
 /** How far the boards' outer face goes down. */
 const LOW = -45;
@@ -71,8 +70,8 @@ export interface Scene3D {
   project(x: number, y: number, h: number, size: number): [number, number];
   /** Seen from behind that team's goal. */
   side(team: number): void;
-  /** Canvas size (device px) and the frame the table must fill. */
-  resize(w: number, h: number, L: Frame): void;
+  /** Canvas size (device px), and the top of the room the table has (a fraction of the height). */
+  resize(w: number, h: number, top: number): void;
   destroy(): void;
 }
 
@@ -520,13 +519,13 @@ export const scene = (
   gl.enable(gl.DEPTH_TEST);
 
   let side = 0;
-  let last: [number, number, Frame] = [1, 1, { x: 0, y: 0, w: 1, h: 1 }];
-  let cam: Camera = camera(0, 1, 1, last[2]);
-  const resize = (w: number, h: number, L: Frame) => {
-    last = [w, h, L];
+  let last: [number, number, number] = [1, 1, 0];
+  let cam: Camera = camera(0, 1, 1, 0);
+  const resize = (w: number, h: number, top: number) => {
+    last = [w, h, top];
     canvas.width = w;
     canvas.height = h;
-    cam = camera(side, w, h, L);
+    cam = camera(side, w, h, top);
   };
 
   /** Draws m with model matrix t, colour, alpha, kind, glow, shininess. */

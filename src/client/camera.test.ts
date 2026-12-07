@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { H, W } from '../shared/constants';
 import { BH, BT, CAP, camera, project, unproject } from './camera';
-import { TALL, WIDE } from './util';
 
 describe('camera', () => {
-  // A laptop (TALL, 1000 × 600 px) and a phone on its side (WIDE, 844 × 324 px).
+  // A 5:3 box, a browser window, a phone on its side: w, h, the top of the table's room.
   const views = [
-    [TALL, 1000, 600],
-    [WIDE, 844, 324],
+    [1000, 600, 0.09],
+    [1440, 800, 0.065],
+    [844, 324, 0.16],
   ] as const;
 
   it('finds the rink point under the pointer, and back, from either end of the table', () => {
-    for (const [L, w, h] of views) {
+    for (const [w, h, top] of views) {
       for (const team of [0, 1]) {
-        const cam = camera(team, w, h, L);
+        const cam = camera(team, w, h, top);
         for (const [x, y] of [
           [100, 100],
           [W / 2, H / 2],
@@ -33,7 +33,7 @@ describe('camera', () => {
 
   it('stands behind the own goal: the own end near the bottom, the opponents far up', () => {
     for (const team of [0, 1]) {
-      const cam = camera(team, 1000, 600, TALL);
+      const cam = camera(team, 1000, 600, 0.09);
       const own = project(cam, team ? W : 0, H / 2, 0);
       const theirs = project(cam, team ? 0 : W, H / 2, 0);
       expect(own[1]).toBeGreaterThan(theirs[1]);
@@ -45,9 +45,9 @@ describe('camera', () => {
     }
   });
 
-  it('fits the whole table, boards included, between the round label and the canvas foot', () => {
-    for (const [L, w, h] of views) {
-      const cam = camera(0, w, h, L);
+  it('spans the full width, boards included, under the top and above the foot', () => {
+    for (const [w, h, top] of views) {
+      const cam = camera(0, w, h, top);
       const corners = [-1, 1].flatMap(sx =>
         [-1, 1].flatMap(sz =>
           [0, BH + CAP].map(y =>
@@ -55,20 +55,30 @@ describe('camera', () => {
           ),
         ),
       );
-      for (const [fx, fy] of corners) {
-        expect(fx).toBeGreaterThanOrEqual(-1e-9);
-        expect(fx).toBeLessThanOrEqual(1 + 1e-9);
-        // Below the label in the top band (none on WIDE), above the canvas foot.
-        expect(fy * L.h).toBeGreaterThanOrEqual((L.y ? L.y + 25 : L.h * 0.05) - 1e-6);
-        expect(fy).toBeLessThanOrEqual(1);
+      const xs = corners.map(c => c[0]);
+      const ys = corners.map(c => c[1]);
+      // A phone on its side would need more than the stretch allows: the table keeps the height.
+      if (w / h < 2) {
+        expect(Math.min(...xs)).toBeCloseTo(0);
+        expect(Math.max(...xs)).toBeCloseTo(1);
       }
-      // It fills the height it is given.
-      expect(Math.min(...corners.map(c => c[1])) * L.h).toBeCloseTo(L.y ? L.y + 25 : L.h * 0.05);
+      expect(Math.min(...xs)).toBeGreaterThanOrEqual(-1e-6);
+      expect(Math.max(...xs)).toBeLessThanOrEqual(1 + 1e-6);
+      expect(Math.min(...ys)).toBeGreaterThanOrEqual(top - 1e-6);
+      expect(Math.max(...ys)).toBeLessThanOrEqual(0.98 + 1e-6);
+    }
+  });
+
+  it('draws the table no more than twice as wide as true', () => {
+    for (const [w, h, top] of views) {
+      const { fit } = camera(0, w, h, top);
+      expect(fit[0] / fit[1]).toBeGreaterThanOrEqual(1 - 1e-9);
+      expect(fit[0] / fit[1]).toBeLessThanOrEqual(2 + 1e-9);
     }
   });
 
   it('meets a point above the horizon at the far end, never behind the eyes', () => {
-    const cam = camera(0, 1000, 600, TALL);
+    const cam = camera(0, 1000, 600, 0.09);
     const [x] = unproject(cam, 0.5, -5, 0);
     expect(x).toBeGreaterThan(W);
   });
