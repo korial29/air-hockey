@@ -9,7 +9,8 @@ export type ClientText = { t: 'join'; name: string } | { t: 'ping'; n: number };
 
 export type ServerText =
   | { t: 'roster'; you: number; players: PlayerInfo[] }
-  | { t: 'goal'; team: Team; score: [number, number] }
+  /** by: the last toucher, the scorer or (on the other team) the own goal's author; absent: nobody. */
+  | { t: 'goal'; team: Team; score: [number, number]; by?: number }
   /** Past one table: every table's score, to the other tables' players on a goal or a win. */
   | { t: 'boards'; boards: Board[] }
   | { t: 'full' }
