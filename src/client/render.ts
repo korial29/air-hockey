@@ -363,10 +363,13 @@ export const surface = (arena: string, px: number): HTMLCanvasElement => {
 };
 
 /** Covers the canvas (in rink coordinates, the rink centred on it) with color, label in the middle. */
-export const veil = (color: string, label = '') => {
+export const veil = (color: string, label = '', sub = '', subColor = '#fff') => {
   rect(0, -H, W, H * 3, color);
   text(label, W / 2 + 5, H / 2 + 5, f * 2, 'center', '#0006');
   text(label, W / 2, H / 2, f * 2);
+  // Under it, who: the scorer's name in their colour.
+  text(sub, W / 2 + 4, H / 2 + f * 2 + 4, f * 1.3, 'center', '#0008');
+  text(sub, W / 2, H / 2 + f * 2, f * 1.3, 'center', subColor);
 };
 
 /**

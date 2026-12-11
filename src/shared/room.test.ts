@@ -1377,8 +1377,10 @@ describe('Room tables', () => {
     );
     expect(ids(b[0])).not.toEqual(ids(a[0]));
 
-    score(seat(a[0], 0, 0), 0);
-    expect(texts(a[0]).at(-1)).toEqual({ t: 'goal', team: 0, score: [1, 0] });
+    // The goal names its last toucher: the scorer here.
+    const by = seat(a[0], 0, 0);
+    score(by, 0);
+    expect(texts(a[0]).at(-1)).toEqual({ t: 'goal', team: 0, score: [1, 0], by });
     expect(texts(b[0]).at(-1)).toEqual({
       t: 'boards',
       boards: [{ score: [1, 0] }, { score: [0, 0] }],

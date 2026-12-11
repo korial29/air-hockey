@@ -1382,6 +1382,154 @@ describe('airHockey', () => {
   });
 });
 
+describe('feedback', () => {
+  it('names the scorer under GOAL!, lights the boards, shakes the table, buzzes a phone', () => {
+    const texts = fakeContext();
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    const buzz = vi.fn();
+    Object.defineProperty(navigator, 'vibrate', { value: buzz, configurable: true });
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    const send = (m: object) => socket.onmessage!({ data: JSON.stringify(m) });
+    const p = (id: number, team: Team) => ({ id, name: `p${id}`, color: '#0f0', team });
+    send({ t: 'roster', you: 0, players: [p(0, 0), p(1, 1)] });
+    send({ t: 'match', phase: 'play', arena: 'ice', round: 1, rounds: 3, goals: 3, wins: [0, 0] });
+    const snap = () =>
+      socket.onmessage!({
+        data: encodeSnapshot({
+          tick: 9,
+          score: [0, 0],
+          puck: { x: 1200, y: 600, vx: 0, vy: 0 },
+          paddles: [{ id: 0, x: 400, y: 450 }],
+        }),
+      });
+    snap();
+    frame(0);
+    expect(last().lit).toBeUndefined();
+    const gl3 = document.body.firstElementChild!.shadowRoot!.querySelector('canvas')!;
+    expect(gl3.style.translate).toBe('');
+    // Our goal, by p0: the name in gold boards, a buzz in three beats, the table shaken.
+    send({ t: 'goal', team: 0, score: [1, 0], by: 0 });
+    snap();
+    frame(0);
+    expect(texts).toContain('GOAL!');
+    expect(texts).toContain('p0');
+    expect(last().lit?.[1]).toBe('#fc3');
+    expect(buzz).toHaveBeenLastCalledWith([60, 50, 160]);
+    expect(gl3.style.translate).not.toBe('');
+    // p1 puts it in their own net: an own goal for us, against them; seen from our side, gold.
+    texts.splice(0);
+    send({ t: 'goal', team: 0, score: [2, 0], by: 1 });
+    snap();
+    frame(0);
+    expect(texts).toContain('OWN GOAL!');
+    expect(texts).toContain('p1');
+    // Against us: red, one long buzz.
+    send({ t: 'goal', team: 1, score: [2, 1] });
+    snap();
+    frame(0);
+    expect(last().lit?.[1]).toBe('#f43');
+    expect(buzz).toHaveBeenLastCalledWith(120);
+    game.destroy();
+  });
+
+  it('puts the puck in the colour of the other mallet that touches it, a ring there', () => {
+    fakeContext();
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    let t = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => t);
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    const send = (m: object) => socket.onmessage!({ data: JSON.stringify(m) });
+    send({
+      t: 'roster',
+      you: 0,
+      players: [
+        { id: 0, name: 'Ana', color: '#f00', team: 0 },
+        { id: 1, name: 'Bob', color: '#00f', team: 1 },
+      ],
+    });
+    send({ t: 'match', phase: 'play', arena: 'ice', round: 1, rounds: 3, goals: 3, wins: [0, 0] });
+    const snap = (bx: number) =>
+      socket.onmessage!({
+        data: encodeSnapshot({
+          tick: 9,
+          score: [0, 0],
+          puck: { x: 1600, y: 600, vx: 0, vy: 0 },
+          paddles: [
+            { id: 0, x: 400, y: 450 },
+            { id: 1, x: bx, y: 600 },
+          ],
+        }),
+      });
+    snap(2200);
+    t += 1000;
+    frame(0);
+    expect(last().tint).toBeFalsy();
+    expect(last().rings).toEqual([]);
+    snap(1600 + PADDLE_R + PUCK_R);
+    t += 1000;
+    frame(0);
+    expect(last().tint).toBe('#00f');
+    expect(last().rings).toEqual([[1600, 600, 0, '#00f']]);
+    // Still on it: one ring, not one per frame, gone after a while.
+    t += 100;
+    frame(0);
+    expect(last().rings).toHaveLength(1);
+    t += 500;
+    frame(0);
+    expect(last().rings).toEqual([]);
+    clock.mockRestore();
+    game.destroy();
+  });
+
+  it('rings where the own mallet goes while it lags behind the pointer', () => {
+    fakeContext();
+    let t = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => t);
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    socket.onopen!();
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector<HTMLCanvasElement>(
+        'canvas:last-of-type',
+      )!;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
+    const send = (m: object) => socket.onmessage!({ data: JSON.stringify(m) });
+    send({ t: 'roster', you: 3, players: [{ id: 3, name: 'Ana', color: '#f00', team: 0 }] });
+    send({ t: 'match', phase: 'play', arena: 'ice', round: 1, rounds: 3, goals: 3, wins: [0, 0] });
+    const snap = (x: number, y: number) =>
+      socket.onmessage!({
+        data: encodeSnapshot({
+          tick: 9,
+          score: [0, 0],
+          puck: { x: 1200, y: 600, vx: 0, vy: 0 },
+          paddles: [{ id: 3, x, y }],
+        }),
+      });
+    snap(250, 250);
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 100, clientY: 180 }));
+    frame(0);
+    // Under the pointer (250, 250): no ring.
+    expect(last().aim).toBeUndefined();
+    // The pointer far ahead of the mallet, a second later (the filter takes it as is): a ring
+    // there, in its colour, before the mallet catches up.
+    t += 1000;
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 400, clientY: 400 }));
+    snap(250, 250);
+    t += 16;
+    frame(0);
+    expect(last().aim).toEqual([expect.any(Number), expect.any(Number), '#f00']);
+    expect(last().aim![0]).toBeGreaterThan(300);
+    clock.mockRestore();
+    game.destroy();
+  });
+});
+
 describe('game sounds', () => {
   it('joins and leaves, cheers and groans, a table, the round after the wait, the podium', () => {
     heard.splice(0);

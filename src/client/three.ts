@@ -60,6 +60,14 @@ export interface View3D {
   spells: Spell3D[];
   /** A puck let up by a vortex: where, and how far its splash is (0 → 1). */
   splash?: { x: number; y: number; q: number };
+  /** The last toucher's colour: the puck's glow and trail take it. */
+  tint?: string;
+  /** Rings spreading where the puck hit a mallet or a board: where, how far (0 → 1), colour. */
+  rings?: [x: number, y: number, q: number, color: string][];
+  /** The boards lit up (a goal): how much (0 → 1), in what colour. */
+  lit?: [a: number, color: string];
+  /** The own target, where the own mallet lags behind it: a ring there, in its colour. */
+  aim?: [x: number, y: number, color: string];
 }
 
 export interface Scene3D {
@@ -799,9 +807,13 @@ export const scene = (
 
     // What stands on the rink (reflected, then for real); what lies under a see-through surface
     // (deep: the surface goes over it); what is see-through (drawn last, no depth written).
+    // A goal lights the boards up in its colour, fading.
+    const [la, lc] = v.lit ?? [0, ''];
+    const lit = (c: V3): V3 =>
+      la > 0 ? (rgbOf(lc).map((k, i) => c[i] + (k - c[i]) * la) as V3) : c;
     const solid: Part[] = [
-      [M.boards, I, th.board, 1, 0, 0, 30],
-      [M.caps, I, th.cap, 1, 0, 0, 60],
+      [M.boards, I, lit(th.board), 1, 0, 0, 30],
+      [M.caps, I, lit(th.cap), 1, 0, la * 0.5, 60],
       [M.plates, I, th.plate, 1, 0, 0, 30],
       // The opponents' goal only: the own one would stand in the player's face.
       [M.goals[1 - side], I, th.post, 1, 0, 0, 60],
@@ -1010,17 +1022,32 @@ export const scene = (
     if (v.puck && v.puck.r > 0) {
       const { x, y, r } = v.puck;
       const b = 0.5 + 0.5 * Math.sin(now / 400);
-      put(M.quad, trs(X(x), 1, Z(y), (r / z) * 3.2), [1, 0.8, 0.2], 0.25 + 0.35 * b, 2);
+      // In the last toucher's colour: a light under it, brighter on a fast shot, and its trail.
+      const tint = v.tint ? rgbOf(v.tint, 0.2) : undefined;
+      const glow = v.puck.fast ? 0.75 : 0.25 + 0.35 * b;
+      put(
+        M.quad,
+        trs(X(x), 1, Z(y), (r / z) * (v.puck.fast ? 4.5 : 3.2)),
+        tint ?? [1, 0.8, 0.2],
+        glow,
+        2,
+      );
       for (let i = 0; i < trail.length - 2; i += 2) {
         const q = i / trail.length;
         put(
           M.quad,
           trs(trail[i], 0.8, trail[i + 1], (r / z) * (0.5 + q)),
-          [0.16, 0.6, 0.96],
-          q * 0.35,
+          tint ?? [0.16, 0.6, 0.96],
+          q * 0.5,
           2,
         );
       }
+    }
+    for (const [x, y, q, c] of v.rings ?? []) {
+      put(M.quad, trs(X(x), 1.5, Z(y), (70 + q * 170) / z), rgbOf(c, 0.3), (1 - q) ** 2, 5);
+    }
+    if (v.aim) {
+      put(M.quad, trs(X(v.aim[0]), 1.2, Z(v.aim[1]), 85 / z), rgbOf(v.aim[2], 0.4), 0.5, 5);
     }
     if (v.splash) {
       // Let up by a vortex: a ring of foam spreading, drops flying up and falling back.

@@ -272,7 +272,7 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 - [x] Lag compensation: the round trip is measured, the puck drawn where the host has it now, inputs sent on the pointer event
 - [x] Synthesised sound for every action, with a mute button, no audio files
 - [x] `fill` mode: the rink as big as the page's box allows
-- [x] "3, 2, 1, PLAY!" countdown, goal flash, puck beacon and trail
+- [x] "3, 2, 1, PLAY!" countdown, goal flash with the scorer's name, puck light and trail in the last toucher's colour, rings on hits and bounces, lit boards and a shake on a goal, a buzz on phones
 - [x] Full-screen button, mouse and touch, phone-sized screens: thumb-sized paddles, the rink full height on a phone on its side (score and rosters beside it), landscape in full screen, a hint to turn a phone held upright
 - [x] Shadow DOM, zero runtime dependencies, size-gated in CI
 

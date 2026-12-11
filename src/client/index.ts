@@ -142,6 +142,20 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   let pinged = -PING;
   let score = '';
   let goalAt = -1e4;
+  /** The last goal: who scored it (or put it in their own net), and whether it went against us. */
+  let goalBy: PlayerInfo | undefined;
+  let own = false;
+  let against = false;
+  /** The last toucher's colour, for the puck; rings where it hit: [x, y, when (ms), colour]. */
+  let tint = '';
+  let rings: [number, number, number, string][] = [];
+  /** The other mallet last seen on the puck: their hits are not predicted, contact tells them. */
+  let near = -1;
+  /** The table shakes for a moment on a goal or a hard hit: since when (ms), how hard (0 → 1). */
+  let shook = -1e4;
+  let shake = 0;
+  const still = !!self.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const buzz = (ms: number | number[]) => navigator.vibrate?.(ms);
   /** Countdown: when play starts (ms), from the 'ready' message; when it did, from 'play'. */
   let goAt = 0;
   let playAt = -1e4;
@@ -196,8 +210,13 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       players = new Map(m.players.map(p => [p.id, p]));
       emit('roster', { you, players: m.players });
     } else if (m?.t == 'goal') {
-      goalAt = performance.now();
-      const against = players.get(you)?.team == 1 - m.team;
+      goalAt = shook = performance.now();
+      shake = 1;
+      against = players.get(you)?.team == 1 - m.team;
+      goalBy = players.get(m.by ?? -1);
+      own = goalBy?.team == 1 - m.team;
+      tint = '';
+      buzz(against ? 120 : [60, 50, 160]);
       sfx.play(against ? 'conceded' : 'goal');
       // The crowd: louder on the goal that wins the table.
       sfx.play(against ? 'groan' : 'cheer', m.score[m.team] >= (match?.goals ?? 1e9) ? 1 : 0.6);
@@ -408,6 +427,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     const tags: [string, number, number, string][] = [];
     let puck3: View3D['puck'];
     let splash3: View3D['splash'];
+    let aim3: View3D['aim'];
     let pr = PUCK_R;
 
     const s = view(P, sample(buf, now - INTERP_DELAY), now, me);
@@ -462,6 +482,20 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     });
     // The local puck's contacts: paddles, obstacles (each kind its own), boards.
     for (const [kind, id] of P.fx.splice(0)) {
+      // A ring where it hit, in the hitter's colour (white off a board); the puck takes that colour.
+      const k = s?.puck;
+      if (k && (kind == 'hit' || kind == 'wall')) {
+        tint = kind == 'hit' ? (players.get(id)?.color ?? tint) : tint;
+        rings.push([k.x, k.y, now, kind == 'hit' ? tint : '#fff']);
+        // A hard shot shakes the table a little; your own hit buzzes on a phone.
+        if (kind == 'hit' && Math.hypot(k.vx, k.vy) > 1700 * size) {
+          shook = now;
+          shake = 0.35;
+        }
+        if (kind == 'hit' && id == you) {
+          buzz(12);
+        }
+      }
       sfx.play(
         kind == 'hit'
           ? id == you
@@ -507,6 +541,15 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         })),
         size,
       ).map(p => p.id);
+      // Another mallet on the puck: its colour, a ring (ours come from the prediction).
+      const on = s.paddles.find(
+        p => p.id != you && Math.hypot(p.x - x, p.y - y) < (PADDLE_R + PUCK_R) * 1.15,
+      );
+      if (on && on.id != near) {
+        tint = players.get(on.id)?.color ?? tint;
+        rings.push([x, y, now, tint]);
+      }
+      near = on?.id ?? -1;
       for (const p of s.paddles) {
         const info = players.get(p.id);
         pads3.push({
@@ -516,9 +559,12 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
           color: info?.color ?? '#888',
           alpha: firm.includes(p.id) ? 1 : 0.35,
         });
-        // The own mallet is the one in front of the player: no name over it.
+        // The own mallet is the one in front of the player: no name over it. Where it lags
+        // behind the pointer, a ring shows where it is going.
         if (p.id != you) {
           tags.push([info?.name ?? '', p.x, p.y, '#163049']);
+        } else if (me && Math.hypot(me[0] - p.x, me[1] - p.y) > 60) {
+          aim3 = [...me, info?.color ?? '#fff'];
         }
       }
       // Genie spells: the victim paralysed, its seconds left over it, a bolt from the genie all
@@ -540,7 +586,26 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     if (g3) {
       g3.side(players.get(you)?.team ?? 0);
       // prettier-ignore
-      g3.draw({ arena, size, now, puck: puck3, paddles: pads3, obs: obs3, spells, splash: splash3 });
+      rings = rings.filter(r => now - r[2] < 450);
+      const lit = 1 - (now - goalAt) / 900;
+      g3.draw({
+        arena,
+        size,
+        now,
+        puck: puck3,
+        paddles: pads3,
+        obs: obs3,
+        spells,
+        splash: splash3,
+        tint,
+        rings: rings.map(([x, y, t, c]) => [x, y, (now - t) / 450, c]),
+        lit: lit > 0 ? [lit * 0.8, against ? '#f43' : '#fc3'] : undefined,
+        aim: aim3,
+      });
+      // The shake, on the 3D view only: the scores and names stay put.
+      const q = still ? 0 : (1 - (now - shook) / 350) * shake;
+      glc.style.translate =
+        q > 0 ? `${Math.sin(now / 13) * q * 7}px ${Math.cos(now / 17) * q * 5}px` : '';
       // Names (and spell countdowns) over the mallets, where they stand on screen.
       c.lineWidth = f / 5;
       c.lineJoin = 'round';
@@ -575,7 +640,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     const label = msg || (open ? '' : 'Connecting…');
     const a = 1 - (now - goalAt) / 600;
     if (a > 0 && phase != 'break' && phase != 'end') {
-      veil(`rgba(255,204,51,${a / 2})`, 'GOAL!');
+      veil(`rgba(255,204,51,${a / 2})`, own ? 'OWN GOAL!' : 'GOAL!', goalBy?.name, goalBy?.color);
     }
     // The waiting screen says it all on the rink: the bands keep the rosters only.
     const waiting = !phase || phase == 'wait';

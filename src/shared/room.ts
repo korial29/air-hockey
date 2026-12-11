@@ -372,7 +372,12 @@ export class Room {
     const i = this.tables.indexOf(t);
     this.cast(
       i,
-      JSON.stringify({ t: 'goal', team: goal, score: [...w.score] } satisfies ServerText),
+      JSON.stringify({
+        t: 'goal',
+        team: goal,
+        score: [...w.score],
+        by: last?.info.id,
+      } satisfies ServerText),
     );
     const boards = this.boards();
     if (boards) {
