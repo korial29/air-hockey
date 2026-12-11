@@ -4,8 +4,9 @@
 // the nearest penguin lane ≥ 255, lane to lane 265; the pair's lanes to the centre line, a wall
 // for paddles, 305: a paddle and a puck side by side (270). So a paddle can always get through and
 // nothing gets trapped. Penguins touch the boards at the ends of their lane: what they catch
-// there slides out sideways. A straight shot from the centre spot reaches every point of either
-// goal mouth without meeting an iceberg (and no iceberg is within 300 of a goal line).
+// there slides out sideways. A straight shot from the centre spot reaches every point of the
+// middle 380 units of either goal mouth (the whole mouth before GOAL grew to 480) without meeting
+// an iceberg (and no iceberg is within 300 of a goal line). Obstacles are off by default.
 // Each game and round the icebergs (vortices, whirlwinds) take a new place, drawn from the round's
 // seed (see obstacles): each one on a cell of the grid in front of its goal (CELLS), the two of a
 // pair in opposite halves (one top, one bottom: neither team gets both), the two of a side too.

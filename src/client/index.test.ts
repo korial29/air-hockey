@@ -294,9 +294,21 @@ describe('airHockey', () => {
     expect(inputs()).toHaveLength(1);
     frame(0);
     frame(0);
-    // The newer one on the next frame, once: nothing moved since.
+    // The newer one on the next frame, once: nothing moved since. Filtered: on its way there.
     expect(inputs()).toHaveLength(2);
-    expect(decodeInput(inputs()[1])).toEqual({ x: 500, y: 250 });
+    const { x } = decodeInput(inputs()[1])!;
+    expect(x).toBeGreaterThan(250);
+    expect(x).toBeLessThan(500);
+    // The pointer at rest, the target catches up with it, frame by frame, and stops there.
+    for (let i = 0; i < 60; i++) {
+      now += 16;
+      frame(0);
+    }
+    expect(decodeInput(inputs().at(-1)!)).toEqual({ x: 500, y: 250 });
+    const n = inputs().length;
+    now += 16;
+    frame(0);
+    expect(inputs()).toHaveLength(n);
     game.destroy();
   });
 
@@ -338,6 +350,69 @@ describe('airHockey', () => {
     phase('end');
     frame(0);
     expect(canvas.style.cursor).toBe('');
+    game.destroy();
+  });
+
+  it('locks a mouse pointer on a click in play, steers by its moves, frees it off play', () => {
+    fakeContext();
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    socket.onopen!();
+    const root = document.body.firstElementChild!.shadowRoot!;
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas:last-of-type')!;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
+    Object.defineProperty(canvas, 'clientHeight', { value: 600 });
+    let lockedOn: Element | null = null;
+    Object.defineProperty(root, 'pointerLockElement', { get: () => lockedOn });
+    canvas.requestPointerLock = vi.fn(() => ((lockedOn = canvas), Promise.resolve())) as never;
+    document.exitPointerLock = vi.fn(() => (lockedOn = null));
+    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
+    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    const phase = (p: string) =>
+      socket.onmessage!({ data: JSON.stringify({ t: 'match', phase: p, round: 1, wins: [0, 0] }) });
+    const pointer = (type: string, more: MouseEventInit & { pointerType?: string }) => {
+      const e = new MouseEvent(type, { clientX: 100, clientY: 180, ...more });
+      Object.defineProperty(e, 'pointerType', { value: more.pointerType });
+      canvas.dispatchEvent(e);
+    };
+    const sent = () =>
+      decodeInput(socket.sent.filter(d => typeof d != 'string').at(-1) as ArrayBuffer)!;
+    // Waiting: a click locks nothing.
+    phase('wait');
+    pointer('pointerdown', { pointerType: 'mouse' });
+    expect(canvas.requestPointerLock).not.toHaveBeenCalled();
+    // In play a touch locks nothing, a mouse click does; the mallet stays where the click put it.
+    phase('play');
+    pointer('pointerdown', { pointerType: 'touch' });
+    expect(canvas.requestPointerLock).not.toHaveBeenCalled();
+    pointer('pointerdown', { pointerType: 'mouse' });
+    expect(canvas.requestPointerLock).toHaveBeenCalledOnce();
+    expect(sent()).toEqual({ x: 250, y: 250 });
+    // Locked, the moves steer it: up the screen is ahead (the flat fake: right), at the gain of
+    // the own half over the screen height it takes, the clicks' position ignored.
+    now += 600;
+    pointer('pointermove', { movementX: 10, movementY: -20 });
+    const { x, y } = sent();
+    expect(x).toBeGreaterThan(250);
+    expect(y).toBeGreaterThan(250);
+    // Raw moves come first where the browser has them: the move after each is not counted twice.
+    now += 600;
+    pointer('pointerrawupdate', { movementX: 0, movementY: -20 });
+    const after = sent();
+    expect(after.x).toBeGreaterThan(x);
+    now += 600;
+    pointer('pointermove', { movementX: 0, movementY: -20 });
+    now += 600;
+    frame(0);
+    expect(sent()).toEqual(after);
+    // The round over: the pointer is free again.
+    phase('break');
+    frame(0);
+    expect(document.exitPointerLock).toHaveBeenCalled();
     game.destroy();
   });
 
@@ -811,7 +886,7 @@ describe('airHockey', () => {
     move();
     frame(0);
     expect(decodeInput(socket.sent.at(-1) as ArrayBuffer)).toEqual({ x: 1000, y: 500 });
-    expect(clampPaddle).toHaveBeenLastCalledWith(0, 1000, 500, 2);
+    expect(clampPaddle).toHaveBeenLastCalledWith(0, 1000, expect.closeTo(500), 2);
     // Back to the defaults (no size in the message): size 1.
     scene('ice');
     snap(1);

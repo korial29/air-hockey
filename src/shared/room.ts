@@ -305,8 +305,14 @@ export class Room {
 
   /** A table on the rink of layout(0), in the first scene, for a room nobody joined yet. */
   private empty(): Table {
-    const { size, count } = layout(0);
+    const { size, count } = this.rink(0);
     return { world: createWorld(scene(this.rules.arena, 0), size, count, seed()) };
+  }
+
+  /** The rink for that many players at a table: layout's, with no obstacles unless the rules want them. */
+  private rink(players: number): { size: number; count: number } {
+    const r = layout(players);
+    return this.rules.obstacles ? r : { ...r, count: 0 };
   }
 
   /** The scene of the current round: the first one while waiting. */
@@ -630,7 +636,7 @@ export class Room {
    */
   private fit(t: Table): boolean {
     const w = t.world;
-    const { size, count } = layout(w.paddles.length);
+    const { size, count } = this.rink(w.paddles.length);
     const { phase } = this.m;
     if (
       !(
@@ -660,7 +666,7 @@ export class Room {
    */
   private shape(t: Table, score: [number, number], seed: number): number[] {
     const w = t.world;
-    const { size, count } = layout(w.paddles.length);
+    const { size, count } = this.rink(w.paddles.length);
     const n = [0, 0];
     Object.assign(w, createWorld(this.scene(), size, count, seed), { paddles: w.paddles, score });
     // Off the spots the icebergs of the round cover.
