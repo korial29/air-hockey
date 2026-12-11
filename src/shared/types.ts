@@ -180,6 +180,11 @@ export interface Rules {
    * first player, balanced across the teams like anyone, and leave with the last one. Default 0.
    */
   bots: number;
+  /**
+   * Obstacles on the rink (icebergs, penguins, vortices, sharks, whirlwinds, genies), fewer as the
+   * table fills. Default false: the scenes keep their look and their creatures stay off the rink.
+   */
+  obstacles: boolean;
 }
 
 /**

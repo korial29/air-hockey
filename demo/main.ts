@@ -5,11 +5,12 @@ import { localSocket } from '../src/local';
 import type { Arena } from '../src/shared/types';
 
 const q = new URLSearchParams(location.search);
-// ?bots=3 plays with bots, ?goals=2&rounds=1 shortens local matches, ?arena=desert (or ice,sea,…) picks the scenes (the
-// host tab's values win).
+// ?bots=3 plays with bots, ?goals=2&rounds=1 shortens local matches, ?arena=desert (or ice,sea,…) picks the scenes,
+// ?obstacles=1 puts the obstacles on the rink (the host tab's values win).
 const rules = {
   ...Object.fromEntries(['goals', 'rounds'].filter(k => q.has(k)).map(k => [k, Number(q.get(k))])),
   ...(q.has('arena') ? { arena: q.get('arena')!.split(',') as Arena[] } : {}),
+  ...(q.has('obstacles') ? { obstacles: q.get('obstacles') == '1' } : {}),
 };
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;

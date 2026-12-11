@@ -13,6 +13,7 @@ import { clampPaddle, solid } from '../shared/physics';
 import { decodeSnapshot, encodeInput, parseText } from '../shared/protocol';
 import type { ServerText } from '../shared/protocol';
 import type { PlayerInfo, SocketLike, Team } from '../shared/types';
+import { gain, oneEuro, reach, step } from './aim';
 import { latency, predict, rebase, reset, view } from './predict';
 import { logoImage } from './logo';
 import { sound } from './sound';
@@ -37,6 +38,8 @@ const PING = 2000;
 const NAV = 52;
 /** Inputs go out on the pointer event, at most one per SEND ms; the rest on the next frame. */
 const SEND = 8;
+/** Where the locked pointer's sensitivity is remembered. */
+const SENS = 'air-hockey:sensitivity';
 
 /** Payload of the 'match' event: the host's match message, without its type tag. */
 export type MatchState = Omit<Extract<ServerText, { t: 'match' }>, 't'>;
@@ -57,6 +60,11 @@ export interface AirHockeyOptions {
   fill?: boolean;
   /** Sound effects, and their mute button next to the full screen one. Default true. */
   sound?: boolean;
+  /**
+   * A click on the table locks a mouse or trackpad pointer while playing: the mallet follows its
+   * moves, - and + set how far. Escape frees it. Default true.
+   */
+  lock?: boolean;
 }
 
 export type AirHockeyEvent = 'roster' | 'score' | 'goal' | 'match' | 'open' | 'close';
@@ -115,8 +123,16 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   let L = frameOf(W / CH);
   let players = new Map<number, PlayerInfo>();
   let you = -1;
-  /** Pointer, clamped to the own half: the own paddle's target. */
+  /** Pointer, clamped to the own half: the own paddle's target, filtered (see track). */
   let me: [number, number] | undefined;
+  /** The same, as the pointer gives it. */
+  let aim: [number, number] | undefined;
+  let smooth = oneEuro();
+  /** A locked pointer's sensitivity; when it last changed or the pointer got locked (ms). */
+  let sens = +(localStorage.getItem(SENS) ?? 1) || 1;
+  let told = -1e4;
+  /** Locked moves come with pointerrawupdate: the pointermove after each would count them twice. */
+  let raw = false;
   /** Local simulation of the puck and the own paddle. */
   const P = predict();
   let dirty = false;
@@ -201,7 +217,8 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       } else {
         // The host puts paddles back on their spawn points at round start: drop the prediction
         // until the pointer moves again, or our paddle would be drawn where it no longer is.
-        me = undefined;
+        me = aim = undefined;
+        smooth = oneEuro();
       }
       reset(P, m.phase, m.arena, m.size, m.count, m.seed);
       sfx.scene(m.arena);
@@ -244,24 +261,56 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   let badge: HTMLImageElement | undefined;
   let whooshed = false;
   const casting: boolean[] = [];
+  const locked = () => root.pointerLockElement == canvas;
   const onPointer = (e: PointerEvent) => {
     const team = players.get(you)?.team;
-    if (team != null) {
-      const z = P.w.size;
-      const r = canvas.getBoundingClientRect();
-      if (!g3) {
-        return;
+    if (team == null || !g3) {
+      return;
+    }
+    const z = P.w.size;
+    if (locked()) {
+      raw ||= e.type == 'pointerrawupdate';
+      const from = aim ?? (P.me && [P.me.x, P.me.y]);
+      if (from && !(raw && e.type == 'pointermove')) {
+        const k = gain(g3, team, z, canvas.clientHeight) * sens;
+        const [dx, dy] = step(team, e.movementX, e.movementY, k);
+        aim = clampPaddle(team, from[0] + dx, from[1] + dy, z);
       }
+    } else {
+      const r = canvas.getBoundingClientRect();
       // Where the browser expects the pointer to be by the next frame, where it can tell: the
       // mallet is drawn a frame or two after the event, it then stands under the pointer.
       const { clientX: x, clientY: y } = e.getPredictedEvents?.().at(-1) ?? e;
-      // The point of the rink under the pointer, a little above it: the mallet's middle.
-      const at = g3.unproject((x - r.left) / r.width, (y - r.top) / r.height, 35, z);
-      me = clampPaddle(team, ...at, z);
-      dirty = true;
-      // At once, not on the next frame: up to 16 ms sooner on the host.
-      if (performance.now() - sent >= SEND) {
-        input();
+      aim = clampPaddle(
+        team,
+        ...reach(g3, team, z, (x - r.left) / r.width, (y - r.top) / r.height),
+        z,
+      );
+    }
+    if (
+      e.type == 'pointerdown' &&
+      e.pointerType == 'mouse' &&
+      opts.lock != false &&
+      !locked() &&
+      (match?.phase == 'play' || match?.phase == 'ready')
+    ) {
+      // A promise in some browsers, which refuse it after Escape for a moment: never mind.
+      (canvas.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => {});
+    }
+    track(performance.now());
+    // At once, not on the next frame: up to 16 ms sooner on the host.
+    if (performance.now() - sent >= SEND) {
+      input();
+    }
+  };
+  /** The own target, filtered from the pointer: on each move and each frame, still or not. */
+  const track = (now: number) => {
+    if (aim) {
+      const [x, y] = smooth(...aim, now);
+      const n: [number, number] = Math.hypot(x - aim[0], y - aim[1]) < 1 ? aim : [x, y];
+      if (n[0] != me?.[0] || n[1] != me[1]) {
+        me = n;
+        dirty = true;
       }
     }
   };
@@ -277,6 +326,23 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   canvas.addEventListener('pointerrawupdate', onPointer as EventListener, ac);
   canvas.addEventListener('pointermove', onPointer, ac);
   canvas.addEventListener('pointerdown', onPointer, ac);
+  document.addEventListener(
+    'pointerlockchange',
+    () => (told = locked() ? performance.now() : told),
+    ac,
+  );
+  document.addEventListener(
+    'keydown',
+    e => {
+      const d = { '-': 1 / 1.2, '+': 1.2, '=': 1.2 }[e.key];
+      if (d && locked()) {
+        sens = Math.min(3, Math.max(0.3, sens * d));
+        localStorage.setItem(SENS, sens.toFixed(2));
+        told = performance.now();
+      }
+    },
+    ac,
+  );
 
   // Full screen on the wrapper: Escape or the button again leaves it.
   const full = () => document.fullscreenElement == wrap;
@@ -332,6 +398,9 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     const playing =
       players.get(you)?.team != null && (match?.phase == 'play' || match?.phase == 'ready');
     canvas.style.cursor = playing && g3 ? 'none' : '';
+    if (!playing && locked()) {
+      document.exitPointerLock();
+    }
     const obs3: Obstacle3D[] = [];
     const pads3: Thing3D[] = [];
     const spells: Spell3D[] = [];
@@ -533,6 +602,15 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       L.h,
       (NAV * devicePixelRatio) / k,
     );
+    // Under the table: how to steer finer, then how to get out of it.
+    const tip = locked()
+      ? now - told < 2500 && `Esc frees the pointer · - + sensitivity ×${sens.toFixed(1)}`
+      : phase == 'ready' && opts.lock != false && self.matchMedia?.('(pointer:fine)').matches
+        ? 'Click the table to steer by the moves of your mouse or trackpad'
+        : '';
+    if (tip) {
+      text(tip, L.w / 2, L.h - f, f * 0.9, 'center', '#fffd');
+    }
     if (phase == 'end' && !label) {
       // W × CH, scaled to the canvas height and centred, dark on the sides.
       c.fillStyle = '#08131d';
@@ -545,8 +623,9 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
 
   const frame = () => {
     raf = requestAnimationFrame(frame);
-    input();
     const now = performance.now();
+    track(now);
+    input();
     if (open && now - pinged >= PING) {
       ws.send(JSON.stringify({ t: 'ping', n: (pinged = now) }));
     }

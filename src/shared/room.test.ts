@@ -143,7 +143,7 @@ describe('Room', () => {
       rinks: [],
       seeds: [],
     });
-    room = new Room();
+    room = new Room({ obstacles: true });
   });
 
   afterEach(() => {
@@ -169,7 +169,7 @@ describe('Room', () => {
         size: MAX_SIZE,
         count: 3,
         seed: physics.seeds[0],
-        goals: 5,
+        goals: 3,
         rounds: 3,
       },
     ]);
@@ -179,6 +179,13 @@ describe('Room', () => {
     expect(lastRoster(a)).toEqual({ ...lastRoster(b), you: 0 });
     expect(lastRoster(b).you).toBe(1);
     expect(lastRoster(b).players.map(p => p.name)).toEqual(['Ann', 'Bob']);
+  });
+
+  it('keeps the obstacles off the rink unless the rules want them, the scene kept', () => {
+    room.stop();
+    room = new Room();
+    const a = join(room, 'Ann');
+    expect(texts(a).at(-1)).toMatchObject({ arena: 'ice', count: 0, goals: 3 });
   });
 
   it('ignores frames before join, a second join, junk and unknown conns', () => {
@@ -329,7 +336,7 @@ describe('Room', () => {
 
   it('sends one snapshot buffer to everyone every SNAP_EVERY ticks', () => {
     // No countdown: the world tick runs from the first tick.
-    room = new Room({ readySec: 0 });
+    room = new Room({ obstacles: true, readySec: 0 });
     const a = join(room);
     const b = join(room);
     const c = fakeConn();
@@ -353,7 +360,7 @@ describe('Room', () => {
   });
 
   it('broadcasts goals and resets the score once the room empties', () => {
-    room = new Room({ readySec: 0 });
+    room = new Room({ obstacles: true, readySec: 0 });
     const a = join(room);
     const b = join(room);
     physics.goal = 1;
@@ -375,7 +382,7 @@ describe('Room', () => {
 
   it('plays on the arena of its rules and tells it in the match message', () => {
     expect(physics.arenas).toEqual(['ice']);
-    room = new Room({ arena: 'classic' });
+    room = new Room({ obstacles: true, arena: 'classic' });
     const a = join(room);
     expect(texts(a).at(-1)).toMatchObject({ t: 'match', phase: 'wait', arena: 'classic' });
     // Round start (on the same rink of 3 obstacles), a leave and the last one out: fresh worlds,
@@ -389,7 +396,7 @@ describe('Room', () => {
 
   it('stamps snapshots with the world tick, 16 bits on the wire: obstacles wrap with it', () => {
     physics.tick0 = 65530;
-    room = new Room();
+    room = new Room({ obstacles: true });
     const a = join(room);
     const ticks = () =>
       Array.from({ length: 3 }, () => {
@@ -403,7 +410,7 @@ describe('Room', () => {
 
   it('sends the obstacle states in every snapshot, removal as ticks since, the wrap survived', () => {
     physics.tick0 = 65530;
-    room = new Room();
+    room = new Room({ obstacles: true });
     const a = join(room);
     const obs = () => decodeSnapshot(binaries(a).at(-1)!)!.obs!.map(o => [o.hits, o.since]);
     for (let i = 0; i < SNAP_EVERY; i++) {
@@ -513,7 +520,7 @@ describe('Room tournament', () => {
       rinks: [],
       seeds: [],
     });
-    room = new Room(RULES);
+    room = new Room({ ...RULES, obstacles: true });
   });
 
   const matches = (c: FakeConn) => texts(c).filter(m => m.t === 'match');
@@ -682,7 +689,7 @@ describe('Room tournament', () => {
     });
 
     it('skips the countdown at readySec 0', () => {
-      room = new Room({ ...RULES, readySec: 0 });
+      room = new Room({ ...RULES, obstacles: true, readySec: 0 });
       const a = join(room, 'A');
       join(room, 'B');
       expect(matches(a).map(m => m.phase)).toEqual(['wait', 'play']);
@@ -695,7 +702,7 @@ describe('Room tournament', () => {
     vi.spyOn(Math, 'random').mockImplementation(() => draws.shift()!);
     const seed = (r: number) => 1 + ((r * 0xfffffffe) >>> 0);
     physics.seeds = [];
-    room = new Room(RULES);
+    room = new Room({ ...RULES, obstacles: true });
     const a = join(room, 'A');
     expect(physics.seeds).toEqual([seed(0)]);
     expect(seed(0)).toBe(1);
@@ -843,7 +850,7 @@ describe('Room tournament', () => {
   });
 
   it("gives a tied match, rounds being even, to the last round's winner", () => {
-    room = new Room({ ...RULES, rounds: 2 });
+    room = new Room({ ...RULES, obstacles: true, rounds: 2 });
     const a = join(room, 'A');
     join(room, 'B');
     start();
@@ -863,7 +870,7 @@ describe('Room tournament', () => {
   ])(
     'gives the smaller team a head start (%i players, headStart %i)',
     (n, headStart, goals, score) => {
-      room = new Room({ ...RULES, goals, headStart });
+      room = new Room({ ...RULES, obstacles: true, goals, headStart });
       const conns = Array.from({ length: n }, (_, i) => join(room, `P${i}`));
       // Round 1 started at 1v1.
       expect(snap(conns[0]).score).toEqual([0, 0]);
@@ -878,7 +885,7 @@ describe('Room tournament', () => {
   );
 
   it('gives two goals of head start to 1 player against 3', () => {
-    room = new Room({ ...RULES, goals: 10 });
+    room = new Room({ ...RULES, obstacles: true, goals: 10 });
     const conns = Array.from({ length: 5 }, (_, i) => join(room, `P${i}`));
     room.disconnect(conns[3]);
     start();
@@ -896,7 +903,7 @@ describe('Room tournament', () => {
   ] as const)(
     'multiplies the match bonus of an upset (%i players, team %i wins)',
     (n, t, bonus) => {
-      room = new Room({ ...RULES, rounds: 1, headStart: 0 });
+      room = new Room({ ...RULES, obstacles: true, rounds: 1, headStart: 0 });
       const conns = Array.from({ length: n }, (_, i) => join(room, `P${i}`));
       start();
       expect(winRound(conns[0], t)).toMatchObject({ phase: 'end', winner: t });
@@ -988,7 +995,7 @@ describe('Room tournament', () => {
   });
 
   it('starts a new match from scratch after endSec', () => {
-    room = new Room({ ...RULES, rounds: 1 });
+    room = new Room({ ...RULES, obstacles: true, rounds: 1 });
     const a = join(room, 'A');
     join(room, 'B');
     start();
@@ -1014,7 +1021,7 @@ describe('Room tournament', () => {
   });
 
   it('keeps the final ranking on screen when a team empties, then waits', () => {
-    room = new Room({ ...RULES, rounds: 1 });
+    room = new Room({ ...RULES, obstacles: true, rounds: 1 });
     const a = join(room, 'A');
     const b = join(room, 'B');
     start();
@@ -1107,7 +1114,7 @@ describe('Room tournament', () => {
         ['desert', 'ice', 'desert'],
       ],
     ] as [Arena | Arena[], Arena[]][])('%j plays %j', (arena, scenes) => {
-      room = new Room({ ...RULES, arena });
+      room = new Room({ ...RULES, obstacles: true, arena });
       const a = join(room, 'A');
       expect(lastMatch(a)).toMatchObject({ phase: 'wait', arena: scenes[0] });
       join(room, 'B');
@@ -1228,7 +1235,7 @@ describe('Room tournament', () => {
   });
 
   it('ranks by points, then goals, then hits, then who got there first', () => {
-    room = new Room({ ...RULES, hit: 1, goal: 2, ownGoal: 0, roundWin: 0 });
+    room = new Room({ ...RULES, obstacles: true, hit: 1, goal: 2, ownGoal: 0, roundWin: 0 });
     const conns = ['A', 'B', 'C', 'D'].map(name => join(room, name));
     const [a, b, c, d] = conns.map(c => me(c).id);
     start();
@@ -1246,7 +1253,7 @@ describe('Room tournament', () => {
   });
 
   it('ranks more hits first on equal points and goals', () => {
-    room = new Room({ ...RULES, hit: 0, roundWin: 0 });
+    room = new Room({ ...RULES, obstacles: true, hit: 0, roundWin: 0 });
     const conns = ['A', 'B', 'C'].map(name => join(room, name));
     start();
     touch(0, 0); // A: 1 goal, 1 hit
@@ -1280,7 +1287,7 @@ describe('Room tables', () => {
       seeds: [],
     });
     vi.restoreAllMocks();
-    room = new Room(RULES);
+    room = new Room({ ...RULES, obstacles: true });
   });
 
   afterEach(() => {
@@ -1419,7 +1426,7 @@ describe('Room tables', () => {
   });
 
   it('breaks a tie in tables won by the goals at every table, then by the first table won', () => {
-    room = new Room({ ...RULES, goals: 3 });
+    room = new Room({ ...RULES, obstacles: true, goals: 3 });
     const conns = players(8);
     ticks(READY);
     const c = conns[0];
@@ -1465,7 +1472,7 @@ describe('Room tables', () => {
   });
 
   it('plays 3 rounds on the 3 scenes and ranks everyone of every table together', () => {
-    room = new Room({ ...RULES, goals: 1 });
+    room = new Room({ ...RULES, obstacles: true, goals: 1 });
     const conns = players(8);
     const c = conns[0];
     const arenas: string[] = [];
@@ -1488,7 +1495,7 @@ describe('Room tables', () => {
   });
 
   it('answers full past rules.players', () => {
-    room = new Room({ ...RULES, players: 12 });
+    room = new Room({ ...RULES, obstacles: true, players: 12 });
     players(12);
     const late = join(room, 'late');
     expect(texts(late)).toEqual([{ t: 'full' }]);

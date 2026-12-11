@@ -171,6 +171,7 @@ Mounts the game and joins. Returns `{ on, destroy }`.
 | `fullscreen` | `boolean` | `true` | Show the full-screen button (hidden anyway where the browser does not allow it). |
 | `fill` | `boolean` | `false` | Fill the container (give it a width and a height): the canvas takes all of it, the table its full width. |
 | `sound` | `boolean` | `true` | Synthesised sound effects (no files) and their mute button. |
+| `lock` | `boolean` | `true` | A click on the table in play locks a mouse or trackpad pointer: the mallet follows its moves, `-` and `+` set the sensitivity (remembered per browser), Escape frees it. |
 
 ### Events
 
@@ -217,7 +218,7 @@ Every field is optional; missing ones keep their default.
 | --- | --- | --- |
 | `arena` | `['ice', 'sea', 'desert']` | Scene, or scenes taking turns from one round to the next: `'ice'`, `'sea'`, `'desert'`, `'classic'` (empty rink). |
 | `rounds` | `3` | Rounds in a match, all of them played, one scene each: the team that wins the most wins the match. |
-| `goals` | `5` | Goals that win a round. |
+| `goals` | `3` | Goals that win a round. |
 | `hit` | `1` | Points for a hit, when the previous toucher was someone else. |
 | `goal` | `20` | Points for the scorer of a goal. |
 | `ownGoal` | `10` | Points taken from the last toucher of an own goal. |
@@ -230,6 +231,7 @@ Every field is optional; missing ones keep their default.
 | `table` | `4` | Players per table: past it, each round deals the players to tables played in parallel. |
 | `players` | `16` | Players in a room: the next one is told it is full. |
 | `bots` | `0` | Bots played by the host, on top of the players and within `players`: they join with the first player, balanced across the teams, and leave with the last one. They show on the podium as Bot 1, Bot 2… |
+| `obstacles` | `false` | Obstacles on the rink (icebergs, penguins, vortices, sharks, whirlwinds, genies). Off, each scene keeps its table, weather and sound, the rink clear. |
 
 ```ts
 serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
@@ -239,15 +241,16 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 
 ## How a match plays
 
-- **In 3D, from your end of the table**: each player stands behind their own goal and looks down the table at the opponents' goal, the way a real table is played. The mallet goes where the pointer points on the table.
+- **In 3D, from your end of the table**: each player stands behind their own goal and looks down the table at the opponents' goal, the way a real table is played. The mallet goes where the pointer points across the table; along it, your half is spread evenly over the screen from your goal line to the centre line, where perspective would squeeze the far part of it into a few pixels. A light filter takes the tremor out of slow moves and none of the speed out of quick ones. Click the table to lock a mouse or trackpad pointer: the mallet then follows its moves, as far along the table as across.
 - **A real-size puck**: about 0.8 of a mallet across, as on a real table (radius 60 for a mallet of 75).
 - **Teams**: players are spread left and right as they join, each with a paddle in their half. Up to 16 players.
 - **Tables of 4**: past 4 players, every round deals the players again, each team shuffled, to as few tables of at most 4 as it takes, both teams at each (5 → 3 + 2, 6 → 3 + 3, 8 → 4 + 4, 9 → 3 + 3 + 3, 16 → four of 4). The tables play at the same time, each on its own rink; a table that has a winner waits for the others, their scores on screen. The team that won the most tables wins the round; on a tie, the one that scored the most goals at all tables; then the first to win a table. Three rounds, one per scene, all played, and one podium for everyone. A player who joins mid-round sits at the smallest table until the next deal; one whose table loses a whole side gives it to the other side.
 - **One rink for everyone**: 2.2:1 (`W` 2500 by `H` 1125, the 16:9 it was made wider), ×2 on each side (`MAX_SIZE`), whatever the players at the table, so there is room to play. Until 1.1 it grew with the players, from ×1 up to 3 of them.
-- **At most 3 obstacles**: one pair of icebergs (vortices, whirlwinds) and one penguin (shark, genie) in the centre lane; fewer from 6 players at a table, none from 8. The rink adapts while waiting, at round start and at every serve until someone touches the puck.
+- **No obstacles by default** (`obstacles: false`); with them on, **at most 3 obstacles**: one pair of icebergs (vortices, whirlwinds) and one penguin (shark, genie) in the centre lane; fewer from 6 players at a table, none from 8. The rink adapts while waiting, at round start and at every serve until someone touches the puck.
 - **Three scenes, one per round**: ice, sea, desert.
 - **Obstacles bounce the puck like pinball bumpers**, except those that grab it. Icebergs, vortices and whirlwinds stand in front of the goals, each on a random square of a grid there, every game and every round: one side's in the top half, the other's in the bottom half. They break after 3 hits and come back on another square. Penguins cross the width and are shot out on the first hit. Genies float at random along their lane and never go: a genie hit makes the puck vanish, served again in front of the shooter's opponents, and the genie stops to strike the shooter with lightning, a bolt between them, a countdown on the paddle: both stand still for 5 s, then the genie floats on. One victim at a time: a genie under its spell bounces the puck. Everything comes back after 10 s, with a ghost for the last 3 s.
 - **Some obstacles grab the puck.** A whirlwind spins it round for about a second and flings it out in a random direction. A vortex sucks it under the water and lets it up, at rest, somewhere else on the rink. A shark, zig-zagging across the width, eats it and spits it out in a random direction; sharks are never shot out. A puck that comes up splashes and pops back to its size.
+- **Wide goals**: each mouth is 480 units high, 43 % of the end (380 until 3.0).
 - **One goalie per crease**: in the half-disc marked in front of each goal, only the defender nearest the goal stops the puck. The other defenders in it turn see-through and the puck goes through them, so a wall of paddles cannot shut a goal.
 - **Serves**: a served puck ignores obstacles until a player touches it, and is never served under a paddle.
 - **End of match**: a stadium screen with the winning team's cup, a podium of the top scorers and the points ranking.
@@ -274,6 +277,14 @@ serve({ port: 8787, rules: { arena: 'sea', goals: 5, rounds: 1 } });
 - [x] Shadow DOM, zero runtime dependencies, size-gated in CI
 
 ---
+
+## Upgrading to 3.0
+
+3.0 changes nothing in the API you call, but the defaults play a different game:
+
+- **No obstacles** unless the rules ask for them: `rules: { obstacles: true }`.
+- **First to 3 goals** a round (was 5), **wider goals** (`GOAL` 480, was 380) and a wider crease (`CREASE` 380, was 300). With obstacles on, a straight shot from the centre spot still reaches the middle 380 units of each mouth, no longer its edges.
+- **A finer pointer**: your half spread evenly over the screen, a filter on the tremor, and the pointer locked on a click (`lock: false` keeps it free).
 
 ## Upgrading to 2.0
 

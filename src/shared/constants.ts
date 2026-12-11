@@ -4,8 +4,11 @@ import type { Rules } from './types';
 /** 2.2:1, wider than the 16:9 it was (2000): more room along the play, the same height. */
 export const W = 2500;
 export const H = 1125;
-/** Height of each goal mouth, centred on H / 2. */
-export const GOAL = 380;
+/**
+ * Height of each goal mouth, centred on H / 2: 43 % of the end (was 380, 34 %: the user's call,
+ * goals came too rarely against bots that cover a mouth well).
+ */
+export const GOAL = 480;
 
 /**
  * A real puck: about 0.8 of a mallet across, as on a real table (was 28, a third of that, which
@@ -14,9 +17,10 @@ export const GOAL = 380;
 export const PUCK_R = 60;
 /**
  * Radius of the crease, the half-disc in front of each goal, centred on its mouth: only one
- * defender in it stops the puck (see solid in physics.ts).
+ * defender in it stops the puck (see solid in physics.ts). 380 (was 300) since the wide goals: a
+ * keeper on its arc reaches both posts inside it.
  */
-export const CREASE = 300;
+export const CREASE = 380;
 export const PADDLE_R = 75;
 
 /** Units per second. */
@@ -63,7 +67,7 @@ export const MAX_NAME = 16;
 export const RULES: Rules = {
   arena: ['ice', 'sea', 'desert'],
   rounds: 3,
-  goals: 5,
+  goals: 3,
   hit: 1,
   goal: 20,
   ownGoal: 10,
@@ -76,4 +80,5 @@ export const RULES: Rules = {
   table: 4,
   players: MAX_PLAYERS,
   bots: 0,
+  obstacles: false,
 };

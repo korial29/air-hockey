@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GA, PERIOD, WANDER, ZA, ZN, fixed, layout, obstacles, scene, swirl } from './arena';
 import {
-  GOAL,
   H,
   MAX_PLAYERS,
   MAX_SIZE,
@@ -42,12 +41,19 @@ const seg = (x: number, y: number, ax: number, ay: number, bx: number, by: numbe
  * How far a puck shot straight from the centre spot to any point of either goal mouth (21 of them
  * each) passes the edge of an obstacle on a rink of that size: positive when it gets by.
  */
+/**
+ * The middle of a goal mouth a straight shot from the centre spot always reaches: the whole mouth
+ * when it was 380 units. The wider mouth (GOAL) came with the obstacles turned off by default: its
+ * edges may be behind an iceberg when they are on.
+ */
+const SHOT = 380;
+
 const shot = (o: Obstacle, size = 1): number => {
   const [X, Y] = [W * size, H * size];
   let worst = Infinity;
   for (let k = 0; k <= 20; k++) {
     for (const x of [0, X]) {
-      const y = Y / 2 + (k / 20 - 0.5) * GOAL * size;
+      const y = Y / 2 + (k / 20 - 0.5) * SHOT * size;
       worst = Math.min(worst, seg(o.x, o.y, X / 2, Y / 2, x, y) - o.r - PUCK_R);
     }
   }
@@ -874,7 +880,7 @@ describe('icebergs (vortices) across the width', () => {
       const see = (k: keyof typeof worst, v: number) => (worst[k] = Math.min(worst[k], v));
       for (const { size, count } of ALL) {
         const [X, Y] = [W * size, H * size];
-        const mouth = [...Array(21).keys()].map(k => Y / 2 + (k / 20 - 0.5) * GOAL * size);
+        const mouth = [...Array(21).keys()].map(k => Y / 2 + (k / 20 - 0.5) * SHOT * size);
         for (const seed of SEEDS) {
           // Every spawn point a round start gives, off the obstacles of the round.
           const all = obstacles(arena, 0, size, count, seed);
