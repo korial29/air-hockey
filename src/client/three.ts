@@ -85,7 +85,9 @@ export interface Scene3D {
 
 /** What makes a scene's table: colours (0..1), its surface, its weather. */
 interface Theme {
+  /** The sky, and the haze far ground fades into. */
   clear: V3;
+  /** The ground the table stands on. */
   floor: V3;
   board: V3;
   cap: V3;
@@ -109,8 +111,8 @@ interface Theme {
 }
 
 const ICE: Theme = {
-  clear: [0.03, 0.07, 0.11],
-  floor: [0.12, 0.3, 0.45],
+  clear: [0.05, 0.09, 0.16],
+  floor: [0.3, 0.4, 0.52],
   board: [0.95, 0.97, 0.99],
   cap: [0.17, 0.42, 0.69],
   plate: [0.95, 0.76, 0.19],
@@ -134,8 +136,8 @@ const THEMES: Record<string, Theme> = {
   // A ship's rail and a rope net round a turquoise lagoon; the puck a gold doubloon.
   sea: {
     ...ICE,
-    clear: [0.02, 0.06, 0.1],
-    floor: [0.05, 0.32, 0.42],
+    clear: [0.03, 0.1, 0.16],
+    floor: [0.03, 0.22, 0.32],
     board: [0.48, 0.29, 0.14],
     cap: [0.66, 0.44, 0.24],
     plate: [0.85, 0.75, 0.53],
@@ -154,8 +156,8 @@ const THEMES: Record<string, Theme> = {
   // Sandstone boards with a band of zellige; matt sand, blowing; the puck set with a ruby.
   desert: {
     ...ICE,
-    clear: [0.1, 0.06, 0.05],
-    floor: [0.45, 0.3, 0.12],
+    clear: [0.16, 0.08, 0.08],
+    floor: [0.5, 0.33, 0.17],
     board: [0.79, 0.57, 0.33],
     cap: [0.49, 0.31, 0.14],
     plate: [0.12, 0.31, 0.66],
@@ -174,6 +176,8 @@ const THEMES: Record<string, Theme> = {
   },
   classic: {
     ...ICE,
+    clear: [0.02, 0.02, 0.05],
+    floor: [0.1, 0.08, 0.16],
     board: [0.12, 0.18, 0.26],
     cap: [0.22, 0.3, 0.4],
     plate: [1, 0.8, 0.2],
@@ -195,7 +199,7 @@ void main(){vec4 w=M*vec4(p,1.);wp=w.xyz;lp=p;wn=mat3(transpose(inverse(M)))*n;g
 // K: 0 lit, 1 surface (texture, gloss, fresnel R.x, highlights R.y, ripples R.z at time R.w),
 // 2 soft disc, 3 round point, 4 flat colour, 5 soft ring.
 const FS = `#version 300 es
-precision highp float;in vec3 wp,wn,lp;uniform vec3 C,E;uniform vec4 R;uniform float A,S,K,F,G;uniform sampler2D T;out vec4 o;
+precision highp float;in vec3 wp,wn,lp;uniform vec3 C,E;uniform vec4 R;uniform float A,S,K,F,G;uniform vec3 Q;uniform sampler2D T;out vec4 o;
 float sp(vec3 N,vec3 l,vec3 v){return pow(max(dot(N,normalize(l+v)),0.),S);}
 void main(){
 if(K==2.){float d=length(lp.xz);o=vec4(C,A*(1.-smoothstep(0.,1.,d)));return;}
@@ -213,7 +217,7 @@ float s=sp(N,L,v);
 for(int i=0;i<3;i++){vec3 q=vec3(float(i-1)*900.,1400.,-150.)-P;s+=sp(N,normalize(q),v)*.8;}
 c+=s*(K==1.?R.y:.1)+G;
 if(K==1.){float f=pow(1.-max(dot(N,v),0.),4.);c=mix(c,vec3(.88,.95,1.),f*R.x);}
-o=vec4(c,A);}`;
+o=vec4(mix(c,Q,smoothstep(4e3,15e3,length(wp-E))),A);}`;
 
 /** Translate · yaw (about Y) · roll (about the local X) · scale. */
 const trs = (x: number, y: number, z: number, sx: number, sy = sx, sz = sx, yaw = 0, roll = 0) => {
@@ -423,7 +427,7 @@ export const scene = (
   gl.linkProgram(prog);
   gl.useProgram(prog);
   const U = Object.fromEntries(
-    'V M Z C E R A S K F G T'.split(' ').map(k => [k, gl.getUniformLocation(prog, k)]),
+    'V M Z C E R A S K F G T Q'.split(' ').map(k => [k, gl.getUniformLocation(prog, k)]),
   );
 
   const mesh = (v: number[], mode: number = gl.TRIANGLES): Mesh => {
@@ -490,6 +494,8 @@ export const scene = (
     cyl: mesh(cylinder()),
     cone: mesh(cylinder(0.92)),
     taper: mesh(cylinder(0.8)),
+    spike: mesh(cylinder(0, 16)),
+    pyramid: mesh(cylinder(0, 4)),
     pin: mesh(cylinder(0.05, 12)),
     funnel: mesh(cylinder(0.12, 28, true)),
     flare: mesh(cylinder(1.25, 20, true)),
@@ -766,6 +772,195 @@ export const scene = (
     }
   };
 
+  // The room round the table, its scene's: what stands on the ground (FLOOR), all round, out of
+  // the table's way, the far ones the tallest. Built once per scene, from the same shapes.
+  const FLOOR = -900;
+  const GREEN: V3 = [0.1, 0.34, 0.2];
+  const WOOD: V3 = [0.36, 0.22, 0.12];
+  const SAND: V3 = [0.8, 0.62, 0.36];
+  /** A palm: its trunk leaning, its leaves drooping round the top. */
+  const palm = (out: Part[], x: number, y: number, z: number, s: number, i: number) => {
+    const top: V3 = [x + 150 * s, y + 900 * s, z + 60 * s];
+    out.push([M.cyl, beam([x, y, z], top, 28 * s), WOOD]);
+    for (let j = 0; j < 6; j++) {
+      const a = j + i;
+      // prettier-ignore
+      out.push([M.ball, trs(top[0] + Math.cos(a) * 200 * s, top[1] - 40 * s, top[2] - Math.sin(a) * 200 * s, 260 * s, 30 * s, 70 * s, a, -0.35), GREEN, 1, 0, 0, 20]);
+    }
+  };
+  type Prop = (out: Part[], x: number, z: number, s: number, i: number, yaw: number) => void;
+  const pine: Prop = (out, x, z, s) => {
+    out.push([M.cyl, trs(x, FLOOR, z, 40 * s, 300 * s, 40 * s), WOOD]);
+    for (let j = 0; j < 3; j++) {
+      const r = (360 - 90 * j) * s;
+      out.push(
+        [M.spike, trs(x, FLOOR + (250 + 260 * j) * s, z, r, 520 * s, r), [0.07, 0.25, 0.2]],
+        [M.spike, trs(x, FLOOR + (560 + 260 * j) * s, z, r * 0.42, 210 * s, r * 0.42), WHITE],
+      );
+    }
+  };
+  const peak: Prop = (out, x, z, s, i) => {
+    const [r, h] = [1500 * s, (2000 + 900 * rnd(i)) * s];
+    out.push(
+      [M.spike, trs(x, FLOOR, z, r, h, r, i), [0.28, 0.34, 0.45]],
+      [M.spike, trs(x, FLOOR + h * 0.6, z, r * 0.4, h * 0.4, r * 0.4, i), WHITE],
+    );
+  };
+  const igloo: Prop = (out, x, z, s, _, yaw) => {
+    out.push(
+      [M.ball, trs(x, FLOOR, z, 300 * s, 240 * s, 300 * s), [0.86, 0.92, 0.98], 1, 0, 0, 60],
+      // Its door, facing the table.
+      [
+        M.ball,
+        mul(trs(x, FLOOR, z, 1, 1, 1, yaw), trs(290 * s, 0, 0, 60 * s, 130 * s, 90 * s)),
+        [0.05, 0.08, 0.14],
+      ],
+    );
+  };
+  const floe: Prop = (out, x, z, s, i) => {
+    out.push([
+      rock(i % 7),
+      trs(x, FLOOR, z, 260 * s, 160 * s, 260 * s, i),
+      [0.72, 0.86, 0.96],
+      1,
+      0,
+      0.06,
+      70,
+    ]);
+  };
+  const isle: Prop = (out, x, z, s, i) => {
+    out.push([M.ball, trs(x, FLOOR - 40 * s, z, 520 * s, 140 * s, 420 * s, i), SAND, 1, 0, 0, 10]);
+    palm(out, x, FLOOR + 60 * s, z, s, i);
+  };
+  const boat: Prop = (out, x, z, s, _, yaw) => {
+    const B = trs(x, FLOOR, z, 1, 1, 1, yaw + 1.2);
+    for (const [m, t, c] of [
+      [M.ball, trs(0, 0, 0, 380 * s, 110 * s, 130 * s), WOOD],
+      [M.pin, trs(0, 40 * s, 0, 18 * s, 820 * s, 18 * s), WOOD],
+      [M.spike, trs(-90 * s, 120 * s, 0, 260 * s, 640 * s, 12 * s), [0.95, 0.92, 0.84]],
+    ] as [Mesh, M4, V3][]) {
+      out.push([m, mul(B, t), c]);
+    }
+  };
+  const buoy: Prop = (out, x, z, s) => {
+    out.push(
+      [M.cyl, trs(x, FLOOR - 20, z, 60 * s, 160 * s, 60 * s), [0.85, 0.15, 0.12], 1, 0, 0, 60],
+      [M.ball, trs(x, FLOOR + 170 * s, z, 40 * s), [0.95, 0.85, 0.3], 1, 0, 0.6],
+    );
+  };
+  const dune: Prop = (out, x, z, s, i) => {
+    out.push([
+      M.ball,
+      trs(x, FLOOR - 150 * s, z, 1100 * s, 420 * s, 650 * s, i),
+      scale(SAND, 0.62 + 0.15 * rnd(i)),
+      1,
+      0,
+      0,
+      10,
+    ]);
+  };
+  const pyramid: Prop = (out, x, z, s, i) => {
+    out.push([
+      M.pyramid,
+      trs(x, FLOOR, z, 1600 * s, 1500 * s, 1600 * s, 0.8 + i * 0.1),
+      [0.78, 0.6, 0.36],
+      1,
+      0,
+      0,
+      10,
+    ]);
+  };
+  const cactus: Prop = (out, x, z, s, i, yaw) => {
+    const c: V3 = [0.2, 0.45, 0.22];
+    const B = trs(x, FLOOR, z, s, s, s, yaw);
+    for (const t of [
+      trs(0, 0, 0, 55, 620, 55),
+      trs(0, 620, 0, 55),
+      beam([0, 260, 0], [140, 300, 0], 35),
+      trs(140, 280, 0, 35, 220 + 80 * rnd(i), 35),
+      beam([0, 360, 0], [-120, 380, 0], 32),
+      trs(-120, 370, 0, 32, 160, 32),
+    ]) {
+      out.push([M.cyl, mul(B, t), c, 1, 0, 0, 20]);
+    }
+    out.push([M.ball, mul(B, trs(0, 620, 0, 55)), c, 1, 0, 0, 20]);
+  };
+  const oasis: Prop = (out, x, z, s, i) => {
+    out.push([M.cyl, trs(x, FLOOR, z, 700 * s, 6, 480 * s), [0.1, 0.45, 0.55], 1, 0, 0.05, 120]);
+    for (let j = 0; j < 3; j++) {
+      const a = j * 2.1 + i;
+      palm(out, x + Math.cos(a) * 760 * s, FLOOR, z + Math.sin(a) * 520 * s, s, i + j);
+    }
+  };
+  const NEON: V3[] = [
+    [1, 0.2, 0.6],
+    [0.2, 0.85, 1],
+    [1, 0.85, 0.2],
+    [0.5, 1, 0.3],
+  ];
+  const cabinet: Prop = (out, x, z, s, i, yaw) => {
+    const B = trs(x, FLOOR, z, s, s, s, yaw);
+    const n = NEON[i % 4];
+    for (const [t, c, g] of [
+      [trs(0, 0, 0, 170, 1250, 210), [0.12, 0.1, 0.2], 0],
+      [trs(175, 620, 0, 8, 260, 170), scale(n, 0.6), 0.2],
+      [trs(170, 1050, 0, 12, 110, 200), n, 0.3],
+      [trs(230, 470, 0, 90, 40, 190), [0.2, 0.18, 0.3], 0],
+    ] as [M4, V3, number][]) {
+      out.push([M.leg, mul(B, t), c, 1, 0, g, 30]);
+    }
+  };
+  const neon: Prop = (out, x, z, s, i) => {
+    out.push([M.cyl, trs(x, FLOOR, z, 35 * s, 1500 * s, 35 * s), NEON[i % 4], 1, 0, 0.3, 10]);
+  };
+  /** Per scene: what, how many, how far from the centre (an ellipse round the table), how big. */
+  const ROOMS: Record<string, [Prop, number, number, number, number][]> = {
+    ice: [
+      [pine, 44, 1800, 7000, 0.8],
+      [igloo, 6, 1900, 4500, 0.8],
+      [floe, 12, 1700, 5000, 0.7],
+      [peak, 14, 7000, 12000, 1.6],
+    ],
+    sea: [
+      [isle, 22, 2000, 10000, 0.9],
+      [boat, 14, 2000, 8000, 0.8],
+      [buoy, 16, 1700, 4500, 0.7],
+    ],
+    desert: [
+      [dune, 22, 2200, 11000, 1.2],
+      [pyramid, 5, 6500, 11000, 1.5],
+      [cactus, 26, 1800, 6000, 0.8],
+      [oasis, 3, 2600, 6000, 0.8],
+    ],
+    classic: [
+      [cabinet, 26, 1900, 5500, 0.7],
+      [neon, 16, 2800, 7000, 0.6],
+    ],
+  };
+  const rooms = new Map<string, Part[]>();
+  const room = (arena: string) => {
+    let out = rooms.get(arena);
+    if (!out) {
+      out = [];
+      let k = 0;
+      for (const [prop, n, r0, r1, size] of ROOMS[arena] ?? ROOMS.classic) {
+        for (let i = 0; i < n; i++, k++) {
+          const a = rnd(k * 3 + 7) * 6.28;
+          const r = r0 + (r1 - r0) * rnd(k * 3 + 8);
+          // Across, the table is narrower: the ring hugs it there. An aisle stays clear behind
+          // each goal, under the round line.
+          const [x, z] = [Math.cos(a) * r * 1.35, Math.sin(a) * r * 0.85];
+          if (Math.abs(z) < h2 + 450) {
+            continue;
+          }
+          prop(out, x, z, size * (0.7 + 0.5 * rnd(k * 3 + 9)), k, Math.atan2(z, -x));
+        }
+      }
+      rooms.set(arena, out);
+    }
+    return out;
+  };
+
   /** Recent puck positions, for a trail on fast shots. */
   const trail: number[] = [];
   const pts = new Float32Array(100 * 6);
@@ -800,6 +995,7 @@ export const scene = (
     gl.uniformMatrix4fv(U.V, false, cam.VP);
     gl.uniform3fv(U.E, cam.eye);
     gl.uniform4f(U.R, th.fresnel, th.gloss, th.waves, now);
+    gl.uniform3fv(U.Q, th.clear);
     gl.uniform1f(U.F, 0);
     gl.uniform1f(U.Z, 0);
     gl.disable(gl.BLEND);
@@ -970,18 +1166,19 @@ export const scene = (
       }
     }
 
-    // The room: floor glow, legs, the goal slots.
-    gl.depthMask(false);
+    // The room: the ground and what stands on it, the table's shadow, legs, the goal slots.
+    put(M.quad, trs(0, FLOOR, 0, 30000), th.floor, 1, 0, 0, 10);
+    draws(room(arena));
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    put(M.quad, trs(0, -900, 0, 3200, 1, 2200), th.floor, 0.7, 2);
+    gl.depthMask(false);
+    put(M.quad, trs(0, FLOOR + 2, 0, w2 * 1.3, 1, h2 * 1.8), [0, 0, 0], 0.5, 2);
     gl.disable(gl.BLEND);
     gl.depthMask(true);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         put(
           M.leg,
-          trs(sx * (w2 - 120), -900, sz * (h2 - 60), 45, LOW - 160 + 900, 45),
+          trs(sx * (w2 - 120), FLOOR, sz * (h2 - 60), 45, LOW - 160 - FLOOR, 45),
           scale(th.clear, 2),
         );
       }
