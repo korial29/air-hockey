@@ -75,6 +75,39 @@ describe('predict', () => {
     expect(b.me).toMatchObject({ x: W / 2 - PADDLE_R, y: 450 });
   });
 
+  it('moves the own paddle at the host speed cap whatever the round trip, snapshots coming or not', () => {
+    // N steps far from its target, drawn at 240 Hz, a snapshot every 4 steps (60 Hz) or none.
+    const N = 40;
+    const moved = (rtt: number, snaps: boolean, off: number) => {
+      const p = classic();
+      if (rtt) {
+        latency(p, rtt);
+      }
+      const s = snap({ y: 950 }, [{ id: ME, x: 100, y: 100 }]);
+      // Past the first round trip: time before it would read as no snapshot yet.
+      const t0 = 1000;
+      rebase(p, s, ME, t0);
+      draw(p, s, t0, [100, 100]);
+      for (let i = 1; i <= N; i++) {
+        const t = t0 + (i + off) * DT;
+        if (snaps && i % 4 == 0) {
+          rebase(p, s, ME, t);
+        }
+        draw(p, s, t, [W / 2 - PADDLE_R, 1000]);
+      }
+      return Math.hypot(p.me!.x - 100, p.me!.y - 100);
+    };
+    // The host's N steps of PADDLE_MAX_SPEED / TICK_HZ, give or take the step the clock stands in.
+    const step = PADDLE_MAX_SPEED / TICK_HZ;
+    for (const rtt of [0, 40, 100, 160]) {
+      for (const snaps of [true, false]) {
+        for (const off of [0.1, 0.5, 0.9]) {
+          expect(Math.abs(moved(rtt, snaps, off) - N * step)).toBeLessThanOrEqual(step + 1e-6);
+        }
+      }
+    }
+  });
+
   it("holds the own paddle still while a genie's spell holds it on the host, then lets it go", () => {
     const p = classic();
     const s = (cast: number) => ({

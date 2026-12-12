@@ -186,8 +186,28 @@ export const rebase = (p: Prediction, s: Snapshot, you: number, now: number): vo
     Object.assign(k, n);
     // The snapshot left the host lag ms ago: the host's world now is that much further on.
     // Not while the host is frozen (break, end).
+    const was = p.t;
     p.t = now - (p.off ? 0 : p.lag);
+    // The own paddle already stands at was: replayed too, it would cover those lag ms twice, up
+    // to 3.5 × the host's speed cap at 60 snapshots a second, and drop back to it whenever
+    // snapshots run late. It holds still for the replay, then goes back as it was.
+    const me = p.me && { ...p.me };
+    if (p.me) {
+      [p.me.tx, p.me.ty] = [p.me.x, p.me.y];
+    }
     advance(p, now, false);
+    if (p.me && me) {
+      Object.assign(p.me, me);
+      // The replay ends off the steps it was moved on, less than one away: it catches up, or goes
+      // back along its last step. Else it would lose or gain up to a step on each snapshot.
+      const e = jump ? 0 : (p.t - was) / 1000;
+      if (e > 0) {
+        skate(w, e);
+      } else {
+        p.me.x += p.me.vx * e;
+        p.me.y += p.me.vy * e;
+      }
+    }
     // Minus where the host has it now: the gap to fade.
     r = (now - p.t) / 1000;
     p.o = jump ? [0, 0] : [dx - k.x - k.vx * r, dy - k.y - k.vy * r];
