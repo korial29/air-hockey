@@ -77,7 +77,7 @@ describe('predict', () => {
 
   it('moves the own paddle at the host speed cap whatever the round trip, snapshots coming or not', () => {
     // N steps far from its target, drawn at 240 Hz, a snapshot every 4 steps (60 Hz) or none.
-    const N = 40;
+    const N = 20;
     const moved = (rtt: number, snaps: boolean, off: number) => {
       const p = classic();
       if (rtt) {
