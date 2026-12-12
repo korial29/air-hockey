@@ -5,10 +5,10 @@ import type { Rules } from './types';
 export const W = 2500;
 export const H = 1125;
 /**
- * Height of each goal mouth, centred on H / 2: 43 % of the end (was 380, 34 %: the user's call,
- * goals came too rarely against bots that cover a mouth well).
+ * Height of each goal mouth, centred on H / 2: half the end (was 480, 43 %, and 380 before: the
+ * user's calls, goals came too rarely, then the bigger mallets covered more of a mouth).
  */
-export const GOAL = 480;
+export const GOAL = 560;
 
 /**
  * A real puck: about 0.8 of a mallet across, as on a real table (was 28, a third of that, which
@@ -17,15 +17,15 @@ export const GOAL = 480;
 export const PUCK_R = 60;
 /**
  * Radius of the crease, the half-disc in front of each goal, centred on its mouth: only one
- * defender in it stops the puck (see solid in physics.ts). 380 (was 300) since the wide goals: a
- * keeper on its arc reaches both posts inside it.
+ * defender in it stops the puck (see solid in physics.ts). 410 (was 380, 300 before) since the
+ * wider goals: a keeper on its arc reaches both posts inside it.
  */
-export const CREASE = 380;
+export const CREASE = 410;
 /** Mallet radius among obstacles: their layouts are built for it (see arena.ts). */
 export const PADDLE_R = 75;
 /**
  * Mallet radius on a rink with no obstacles, the default (the user's call: 75 made the game too
- * hard to play). A goalie covers 37.5 % of the mouth.
+ * hard to play). A goalie covers 32 % of the mouth.
  */
 export const BIG_R = 90;
 /** The mallets' radius on a rink with that many obstacles. */
