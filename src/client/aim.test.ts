@@ -104,6 +104,23 @@ describe('oneEuro', () => {
     expect(x).toBeGreaterThan(900);
   });
 
+  it('keeps a slow move as close at 60 Hz as at 1000 Hz', () => {
+    // 400 units/s for 150 ms, one point per event: how far behind the last one the output is.
+    const behind = (ms: number) => {
+      const f = oneEuro();
+      f(0, 0, 0);
+      let [x, t] = [0, 0];
+      for (let i = 1; i * ms <= 150; i++) {
+        t = i * ms;
+        [x] = f(0.4 * t, 0, t);
+      }
+      return 0.4 * t - x;
+    };
+    // 10 ms of the move behind at most (4 units), either rate: 21 ms at 60 Hz before.
+    expect(behind(1)).toBeLessThan(4);
+    expect(behind(1000 / 60)).toBeLessThan(4);
+  });
+
   it('stands still when no time went by', () => {
     const f = oneEuro();
     f(0, 0, 0);
