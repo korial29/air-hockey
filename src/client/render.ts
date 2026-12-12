@@ -58,7 +58,11 @@ export const text = (
   c.font = `bold ${size}px sans-serif`;
   c.textAlign = align;
   c.fillStyle = color;
+  // A soft shadow: the text stays readable over the scenery round the table.
+  c.shadowColor = '#000a';
+  c.shadowBlur = size / 4;
   c.fillText(s, x, y, max);
+  c.shadowBlur = 0;
 };
 
 const width = (s: string, size: number) => {

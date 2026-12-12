@@ -33,7 +33,7 @@ Up to 16 players. Past 4, each round turns into a tournament: the players are de
 | `air-hockey/server` | Node WebSocket server (needs `ws`) | Node only |
 | `air-hockey/room` | One game, for any transport you already have (Socket.io…) | Node only |
 
-The budgets (24 KB and 9.5 KB) are checked in CI on every pull request.
+The budgets (26 KB and 9.5 KB) are checked in CI on every pull request.
 
 ---
 
