@@ -384,7 +384,7 @@ describe('airHockey', () => {
     game.destroy();
   });
 
-  it('steers by the raw moves alone once they come: the pointermove after each changes nothing', () => {
+  it("leads the raw moves by the browser's guess a frame ahead, until the pointer rests", () => {
     fakeContext();
     let frame: FrameRequestCallback = () => {};
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
@@ -405,16 +405,33 @@ describe('airHockey', () => {
     });
     const sent = () =>
       decodeInput(socket.sent.filter(d => typeof d != 'string').at(-1) as ArrayBuffer)!;
-    canvas.dispatchEvent(new MouseEvent('pointerrawupdate', { clientX: 100, clientY: 180 }));
-    const at = sent();
-    // Its predicted point a frame ahead: the next raw move would take the target back.
+    const raw = (x: number) =>
+      canvas.dispatchEvent(new MouseEvent('pointerrawupdate', { clientX: x, clientY: 180 }));
+    raw(100);
+    expect(sent().x).toBeCloseTo(250, 0);
+    // The pointermove after it: its predicted point, 200 px on, is a lead over the raw point.
     const e = new MouseEvent('pointermove', { clientX: 100, clientY: 180 });
     Object.assign(e, { getPredictedEvents: () => [{ clientX: 300, clientY: 180 }] });
-    now += 16;
+    now += 8;
     canvas.dispatchEvent(e);
-    now += 16;
+    for (let i = 0; i < 3; i++) {
+      now += 4;
+      frame(0);
+    }
+    const led = sent().x;
+    expect(led).toBeGreaterThan(600);
+    // The next raw move keeps that lead: no way back to its own point.
+    now += 2;
+    raw(110);
+    now += 2;
     frame(0);
-    expect(sent()).toEqual(at);
+    expect(sent().x).toBeGreaterThanOrEqual(led);
+    // At rest, the lead runs out: the target back under the pointer.
+    for (let i = 0; i < 60; i++) {
+      now += 16;
+      frame(0);
+    }
+    expect(sent().x).toBeCloseTo(275, 0);
     game.destroy();
   });
 
