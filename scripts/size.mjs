@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
 const BUDGETS = [
-  { file: 'dist/index.js', max: 24 * 1024 },
+  { file: 'dist/index.js', max: 26 * 1024 },
   { file: 'dist/local.js', max: 9.5 * 1024 },
 ];
 

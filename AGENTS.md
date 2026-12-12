@@ -39,7 +39,7 @@ The demo reads `?name=`, `?mode=local|server`, `?url=`, `?goals=` and `?rounds=`
 
 ## Size comes first
 
-- Budgets, gated in CI by `npm run size`: `dist/index.js` ≤ 24 KB gzip, `dist/local.js` ≤ 9.5 KB. Raise one only when the user agrees (last raised: local from 9 KB for the bots' new play; before that, client from 20 KB for the 3D view, local from 8 KB for the bots; for the obstacle grid, client from 15.5 KB and local from 6.5 KB).
+- Budgets, gated in CI by `npm run size`: `dist/index.js` ≤ 26 KB gzip, `dist/local.js` ≤ 9.5 KB. Raise one only when the user agrees (last raised: client from 24 KB for the scenes' rooms round the table; before that, local from 9 KB for the bots' new play; before that, client from 20 KB for the 3D view, local from 8 KB for the bots; for the obstacle grid, client from 15.5 KB and local from 6.5 KB).
 - No game library, no 3D library, no runtime dependency, no images, models, fonts or assets: the tables are built from boxes, cylinders and spheres in `three.ts`, the rink surfaces painted on a canvas.
 - WebAssembly and Workers were ruled out for the game itself: the physics is a few circles.
 - Browser bundles are built separately (client and local) and fully minified.
