@@ -1,7 +1,7 @@
 import { layout, scene } from './arena';
 import { THINK, mind, move, think } from './bots';
 import type { Mind } from './bots';
-import { MAX_NAME, RULES, SNAP_EVERY, TICK_HZ } from './constants';
+import { MAX_NAME, RULES, SNAP_EVERY, TICK_HZ, paddleR } from './constants';
 import { clampPaddle, createWorld, skate, spawnPoint, standing, step } from './physics';
 import { decodeInput, encodeSnapshot, parseText } from './protocol';
 import type { ClientText, ServerText } from './protocol';
@@ -172,7 +172,13 @@ export class Room {
     }
     const input = p && decodeInput(data);
     if (input) {
-      [p.paddle.tx, p.paddle.ty] = clampPaddle(p.info.team, input.x, input.y, p.t.world.size);
+      [p.paddle.tx, p.paddle.ty] = clampPaddle(
+        p.info.team,
+        input.x,
+        input.y,
+        p.t.world.size,
+        paddleR(p.t.world.count),
+      );
     }
   }
 

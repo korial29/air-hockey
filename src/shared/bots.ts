@@ -1,4 +1,4 @@
-import { GOAL, H, PADDLE_R, PUCK_R, TICK_HZ, W } from './constants';
+import { GOAL, H, PUCK_R, TICK_HZ, W, paddleR } from './constants';
 import { clampPaddle, standing } from './physics';
 import type { Paddle, World } from './types';
 
@@ -55,8 +55,6 @@ const SPEED = 1300;
 const ACCEL = 16000;
 /** It slows down over SPEED / GAIN units before a spot it goes to. */
 const GAIN = 10;
-/** Paddle-puck contact distance. */
-const RR = PUCK_R + PADDLE_R;
 /** How far off it may read the y a coming puck crosses its line at, on the base rink. */
 const ERR = 150;
 /** Its hand is slower when it defends than when it plays the puck: a good shot gets past it. */
@@ -91,7 +89,7 @@ export const think = (m: Mind, p: Paddle, w: World, role: number): void => {
     const gx = (1 - p.team) * W * s;
     const gy = Y / 2 + rnd() * GOAL * s * 0.25;
     const blocks = [
-      ...w.paddles.filter(q => q.team != p.team).map(q => ({ ...q, r: PADDLE_R })),
+      ...w.paddles.filter(q => q.team != p.team).map(q => ({ ...q, r: paddleR(w.count) })),
       ...standing(w).filter((_, i) => (w.obs[i]?.gone ?? -1) < 0),
     ];
     let best = -1e9;
@@ -134,6 +132,9 @@ export const think = (m: Mind, p: Paddle, w: World, role: number): void => {
  *   for a keeper, further out for the others, and on the path of a puck that comes.
  */
 export const move = (m: Mind, p: Paddle, w: World): void => {
+  // The mallet's radius, and the paddle-puck contact distance.
+  const R = paddleR(w.count);
+  const RR = PUCK_R + R;
   const s = w.size;
   const X = W * s;
   const Y = H * s;
@@ -168,7 +169,7 @@ export const move = (m: Mind, p: Paddle, w: World): void => {
     } else {
       let ux = m.ax - px;
       let uy = m.ay - py;
-      if ((px - hx) * d < RR + PADDLE_R) {
+      if ((px - hx) * d < RR + R) {
         ux = 0.4 * d;
         uy = py < Y / 2 ? -1 : 1;
       }
@@ -176,7 +177,7 @@ export const move = (m: Mind, p: Paddle, w: World): void => {
       ux /= l;
       uy /= l;
       // The spot behind the puck, and the mallet seen from the puck: along the shot and across.
-      const [bx, by] = clampPaddle(p.team, px - ux * (RR + 50), py - uy * (RR + 50), s);
+      const [bx, by] = clampPaddle(p.team, px - ux * (RR + 50), py - uy * (RR + 50), s, R);
       const along = (p.x - px) * ux + (p.y - py) * uy;
       const side = (p.x - px) * uy - (p.y - py) * ux;
       // Behind it and on the line, within TOL (the puck leaves along the line of the two centres):
@@ -194,7 +195,7 @@ export const move = (m: Mind, p: Paddle, w: World): void => {
         // Ahead of it: round it, on the side the mallet is on, the other one when a board is there.
         const g = side < 0 ? -1 : 1;
         const round = (g: number) => py - g * ux * (RR + 70) - uy * 30;
-        const o = Math.abs(round(g) - Y / 2) > Y / 2 - PADDLE_R ? -g : g;
+        const o = Math.abs(round(g) - Y / 2) > Y / 2 - R ? -g : g;
         x = px + o * uy * (RR + 70) - ux * 30;
         y = round(o);
       } else {

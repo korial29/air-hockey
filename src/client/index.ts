@@ -2,12 +2,12 @@ import { obstacles } from '../shared/arena';
 import {
   GHOST,
   INTERP_DELAY,
-  PADDLE_R,
   PUCK_R,
   RESPAWN,
   STUN,
   TICK_HZ,
   W,
+  paddleR,
 } from '../shared/constants';
 import { clampPaddle, solid } from '../shared/physics';
 import { decodeSnapshot, encodeInput, parseText } from '../shared/protocol';
@@ -293,7 +293,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       if (from && !(raw && e.type == 'pointermove')) {
         const k = gain(g3, team, z, canvas.clientHeight) * sens;
         const [dx, dy] = step(team, e.movementX, e.movementY, k);
-        aim = clampPaddle(team, from[0] + dx, from[1] + dy, z);
+        aim = clampPaddle(team, from[0] + dx, from[1] + dy, z, paddleR(P.w.count));
       }
     } else {
       const r = canvas.getBoundingClientRect();
@@ -304,6 +304,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         team,
         ...reach(g3, team, z, (x - r.left) / r.width, (y - r.top) / r.height),
         z,
+        paddleR(P.w.count),
       );
     }
     if (
@@ -543,7 +544,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       ).map(p => p.id);
       // Another mallet on the puck: its colour, a ring (ours come from the prediction).
       const on = s.paddles.find(
-        p => p.id != you && Math.hypot(p.x - x, p.y - y) < (PADDLE_R + PUCK_R) * 1.15,
+        p => p.id != you && Math.hypot(p.x - x, p.y - y) < (paddleR(P.w.count) + PUCK_R) * 1.15,
       );
       if (on && on.id != near) {
         tint = players.get(on.id)?.color ?? tint;
@@ -555,7 +556,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         pads3.push({
           x: p.x,
           y: p.y,
-          r: PADDLE_R,
+          r: paddleR(P.w.count),
           color: info?.color ?? '#888',
           alpha: firm.includes(p.id) ? 1 : 0.35,
         });
@@ -611,7 +612,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       c.lineJoin = 'round';
       c.strokeStyle = '#fffc';
       for (const [label, x, y, color] of tags) {
-        const [fx, fy] = g3.project(x, y, (PADDLE_R / size) * 1.5, size);
+        const [fx, fy] = g3.project(x, y, (paddleR(P.w.count) / size) * 1.5, size);
         c.font = `bold ${f}px sans-serif`;
         c.textAlign = 'center';
         c.strokeText(label, fx * L.w, fy * L.h - f * 0.7);

@@ -21,7 +21,15 @@ export const PUCK_R = 60;
  * keeper on its arc reaches both posts inside it.
  */
 export const CREASE = 380;
+/** Mallet radius among obstacles: their layouts are built for it (see arena.ts). */
 export const PADDLE_R = 75;
+/**
+ * Mallet radius on a rink with no obstacles, the default (the user's call: 75 made the game too
+ * hard to play). A goalie covers 37.5 % of the mouth.
+ */
+export const BIG_R = 90;
+/** The mallets' radius on a rink with that many obstacles. */
+export const paddleR = (count: number): number => (count ? PADDLE_R : BIG_R);
 
 /** Units per second. */
 export const PUCK_MAX_SPEED = 2400;

@@ -886,7 +886,7 @@ describe('airHockey', () => {
     move();
     frame(0);
     expect(decodeInput(socket.sent.at(-1) as ArrayBuffer)).toEqual({ x: 1000, y: 500 });
-    expect(clampPaddle).toHaveBeenLastCalledWith(0, 1000, expect.closeTo(500), 2);
+    expect(clampPaddle).toHaveBeenLastCalledWith(0, 1000, expect.closeTo(500), 2, PADDLE_R);
     // Back to the defaults (no size in the message): size 1.
     scene('ice');
     snap(1);
