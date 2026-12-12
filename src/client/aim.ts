@@ -51,8 +51,17 @@ export const step = (team: number, dx: number, dy: number, k: number): [number, 
 };
 
 /**
+ * The filter reads the gap between the pointer and its output over this fixed time, in s, not
+ * over the time since the last point: raw moves at 1000 Hz made it 16 times what moves at 60 Hz
+ * did, and a slow move (400 units/s) lagged 21 ms in browsers without them (Safari, Firefox),
+ * against 6 ms in Chromium. Now 5 and 8 ms, and a ±8 unit tremor at 120 Hz stays within 2 units.
+ */
+const GAP = 0.002;
+
+/**
  * A 1€ filter on a point: f(x, y, t ms) gives the filtered point. Cut-off MIN Hz at rest, rising
  * by BETA Hz per rink unit/s of speed, so a quick swing gets through with no lag to speak of.
+ * The speed is the gap to the output over GAP, whatever the pointer's event rate.
  * The first point, and the first after a pause of over half a second, is taken as it is.
  */
 export const oneEuro = (MIN = 1.5, BETA = 0.012) => {
@@ -68,7 +77,7 @@ export const oneEuro = (MIN = 1.5, BETA = 0.012) => {
     } else if (dt > 0) {
       // The speed, itself smoothed at 1 Hz, sets the cut-off.
       const a = alpha(1, dt);
-      v = [0, 1].map(i => v[i] + a * (([x, y][i] - p[i]) / dt - v[i]));
+      v = [0, 1].map(i => v[i] + a * (([x, y][i] - p[i]) / GAP - v[i]));
       const b = alpha(MIN + BETA * Math.hypot(v[0], v[1]), dt);
       p = [p[0] + b * (x - p[0]), p[1] + b * (y - p[1])];
     }

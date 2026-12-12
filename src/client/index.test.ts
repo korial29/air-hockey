@@ -353,6 +353,71 @@ describe('airHockey', () => {
     game.destroy();
   });
 
+  it('writes the cursor and the shake only when they change: no style to recompute per move', () => {
+    fakeContext();
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    socket.onopen!();
+    const root = document.body.firstElementChild!.shadowRoot!;
+    const writes: string[] = [];
+    for (const el of root.querySelectorAll('canvas')) {
+      const style = el.style;
+      for (const key of ['cursor', 'translate'] as const) {
+        let v = style[key];
+        Object.defineProperty(style, key, {
+          get: () => v,
+          set: (n: string) => ((v = n), writes.push(key)),
+        });
+      }
+    }
+    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
+    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    socket.onmessage!({
+      data: JSON.stringify({ t: 'match', phase: 'play', round: 1, wins: [0, 0] }),
+    });
+    for (let i = 0; i < 5; i++) {
+      frame(0);
+    }
+    expect(writes).toEqual(['cursor']);
+    game.destroy();
+  });
+
+  it('steers by the raw moves alone once they come: the pointermove after each changes nothing', () => {
+    fakeContext();
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    let now = 1000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    socket.onopen!();
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector<HTMLCanvasElement>(
+        'canvas:last-of-type',
+      )!;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
+    const players = [{ id: 3, name: 'Ana', color: '#f00', team: 0 }];
+    socket.onmessage!({ data: JSON.stringify({ t: 'roster', you: 3, players }) });
+    socket.onmessage!({
+      data: JSON.stringify({ t: 'match', phase: 'play', round: 1, wins: [0, 0] }),
+    });
+    const sent = () =>
+      decodeInput(socket.sent.filter(d => typeof d != 'string').at(-1) as ArrayBuffer)!;
+    canvas.dispatchEvent(new MouseEvent('pointerrawupdate', { clientX: 100, clientY: 180 }));
+    const at = sent();
+    // Its predicted point a frame ahead: the next raw move would take the target back.
+    const e = new MouseEvent('pointermove', { clientX: 100, clientY: 180 });
+    Object.assign(e, { getPredictedEvents: () => [{ clientX: 300, clientY: 180 }] });
+    now += 16;
+    canvas.dispatchEvent(e);
+    now += 16;
+    frame(0);
+    expect(sent()).toEqual(at);
+    game.destroy();
+  });
+
   it('locks a mouse pointer on a click in play, steers by its moves, frees it off play', () => {
     fakeContext();
     let frame: FrameRequestCallback = () => {};

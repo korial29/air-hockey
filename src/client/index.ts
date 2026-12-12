@@ -131,7 +131,10 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   /** A locked pointer's sensitivity; when it last changed or the pointer got locked (ms). */
   let sens = +(localStorage.getItem(SENS) ?? 1) || 1;
   let told = -1e4;
-  /** Locked moves come with pointerrawupdate: the pointermove after each would count them twice. */
+  /**
+   * Moves come with pointerrawupdate: the pointermove after each would count a locked one twice,
+   * and send an unlocked target a frame ahead (its predicted point) and back on the next raw move.
+   */
   let raw = false;
   /** Local simulation of the puck and the own paddle. */
   const P = predict();
@@ -287,10 +290,12 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       return;
     }
     const z = P.w.size;
-    if (locked()) {
-      raw ||= e.type == 'pointerrawupdate';
+    raw ||= e.type == 'pointerrawupdate';
+    if (raw && e.type == 'pointermove') {
+      // Seen already, as a raw move.
+    } else if (locked()) {
       const from = aim ?? (P.me && [P.me.x, P.me.y]);
-      if (from && !(raw && e.type == 'pointermove')) {
+      if (from) {
         const k = gain(g3, team, z, canvas.clientHeight) * sens;
         const [dx, dy] = step(team, e.movementX, e.movementY, k);
         aim = clampPaddle(team, from[0] + dx, from[1] + dy, z, paddleR(P.w.count));
@@ -399,6 +404,16 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   });
   ro.observe(canvas);
 
+  /**
+   * Sets a style only when it changes: a write each frame, even of the same value, left the style
+   * to recompute in every pointer event's getBoundingClientRect, up to 1000 times a second.
+   */
+  const restyle = (el: HTMLElement, key: 'cursor' | 'translate', v: string) => {
+    if (el.style[key] != v) {
+      el.style[key] = v;
+    }
+  };
+
   const draw = (c: CanvasRenderingContext2D, now: number) => {
     const k = canvas.width / L.w;
     const [x0, y0] = [k * L.x, k * L.y];
@@ -417,7 +432,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     // game, would only show how far behind it the mallet is.
     const playing =
       players.get(you)?.team != null && (match?.phase == 'play' || match?.phase == 'ready');
-    canvas.style.cursor = playing && g3 ? 'none' : '';
+    restyle(canvas, 'cursor', playing && g3 ? 'none' : '');
     if (!playing && locked()) {
       document.exitPointerLock();
     }
@@ -605,8 +620,11 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       });
       // The shake, on the 3D view only: the scores and names stay put.
       const q = still ? 0 : (1 - (now - shook) / 350) * shake;
-      glc.style.translate =
-        q > 0 ? `${Math.sin(now / 13) * q * 7}px ${Math.cos(now / 17) * q * 5}px` : '';
+      restyle(
+        glc,
+        'translate',
+        q > 0 ? `${Math.sin(now / 13) * q * 7}px ${Math.cos(now / 17) * q * 5}px` : '',
+      );
       // Names (and spell countdowns) over the mallets, where they stand on screen.
       c.lineWidth = f / 5;
       c.lineJoin = 'round';
