@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BIG_R,
   CREASE,
   GHOST,
   GOAL,
@@ -209,6 +210,11 @@ describe('clampPaddle', () => {
     expect(clampPaddle(0, -10, H + 10)).toEqual([PADDLE_R, H - PADDLE_R]);
     expect(clampPaddle(1, 0, H / 2)).toEqual([W / 2 + PADDLE_R, H / 2]);
     expect(clampPaddle(1, W + 10, H / 2)).toEqual([W - PADDLE_R, H / 2]);
+  });
+
+  it('keeps a bigger mallet as far from the walls as its radius', () => {
+    expect(clampPaddle(0, W, -10, 1, BIG_R)).toEqual([W / 2 - BIG_R, BIG_R]);
+    expect(clampPaddle(1, W + 10, H + 10, 1, BIG_R)).toEqual([W - BIG_R, H - BIG_R]);
   });
 
   it('leaves a valid position untouched', () => {
@@ -612,6 +618,33 @@ describe('served puck', () => {
     w.paddles = [];
     expect(run(w, 60)).toBe(0);
     expect(w.live).toBe(false);
+  });
+});
+
+describe('mallet size', () => {
+  /** How far the puck stays from a mallet it runs into, on a rink with that many obstacles. */
+  const contact = (count: number) => {
+    const w = createWorld('ice', 1, count);
+    const p = paddle(0, W / 4, H / 2);
+    w.paddles = [p];
+    Object.assign(w.puck, { x: W / 4 + 400, y: H / 2, vx: -1500, vy: 0 });
+    w.live = true;
+    let d = Infinity;
+    for (let i = 0; i < TICK_HZ / 2; i++) {
+      step(w, DT);
+      d = Math.min(d, Math.hypot(w.puck.x - p.x, w.puck.y - p.y));
+    }
+    expect(w.hit).toBe(-1);
+    expect(w.puck.vx).toBeGreaterThan(0);
+    return d;
+  };
+
+  it('is bigger on a rink with no obstacles, the puck bouncing off its rim', () => {
+    expect(contact(0)).toBeCloseTo(PUCK_R + BIG_R, 0);
+  });
+
+  it('stays at PADDLE_R among obstacles: their layouts are built for it', () => {
+    expect(contact(3)).toBeCloseTo(RR, 0);
   });
 });
 

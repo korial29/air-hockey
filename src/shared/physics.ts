@@ -19,6 +19,7 @@ import {
   ICEBERG_HP,
   PADDLE_MAX_SPEED,
   PADDLE_R,
+  paddleR,
   PUCK_MAX_SPEED,
   PUCK_R,
   RESPAWN,
@@ -62,8 +63,8 @@ const SINK = 1400;
 /** Clearance a served puck keeps from paddles and obstacles, and the step between serve spots tried. */
 const SERVE_GAP = 40;
 const SERVE_STEP = 160;
-/** Paddle-puck contact distance. */
-const RR = PUCK_R + PADDLE_R;
+/** Paddle-puck contact distance in that world. */
+const rr = (w: World): number => PUCK_R + paddleR(w.count);
 
 const cl = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 /** Bounces a velocity component off a wall whose inward direction is `n` (+1 or -1). */
@@ -92,21 +93,30 @@ export const solid = <T extends Pick<Paddle, 'id' | 'team' | 'x' | 'y'>>(
   );
 };
 
-/** Clamps a paddle centre to its team's half and inside the walls of a rink of that size. */
-export const clampPaddle = (team: Team, x: number, y: number, size = 1): [number, number] => {
+/**
+ * Clamps the centre of a paddle of radius r to its team's half and inside the walls of a rink of
+ * that size.
+ */
+export const clampPaddle = (
+  team: Team,
+  x: number,
+  y: number,
+  size = 1,
+  r = PADDLE_R,
+): [number, number] => {
   const h = (W * size) / 2;
-  const l = team ? h + PADDLE_R : PADDLE_R;
-  return [cl(x, l, l + h - 2 * PADDLE_R), cl(y, PADDLE_R, H * size - PADDLE_R)];
+  const l = team ? h + r : r;
+  return [cl(x, l, l + h - 2 * r), cl(y, r, H * size - r)];
 };
 
-const place = (p: Paddle, x: number, y: number, s: number): void => {
-  [p.x, p.y] = clampPaddle(p.team, x, y, s);
+const place = (p: Paddle, x: number, y: number, w: World): void => {
+  [p.x, p.y] = clampPaddle(p.team, x, y, w.size, paddleR(w.count));
 };
 
 /** Puck counterpart of place: kept between the top and bottom walls. */
-const put = (k: Puck, x: number, y: number, s: number): void => {
+const put = (k: Puck, x: number, y: number, w: World): void => {
   k.x = x;
-  k.y = cl(y, PUCK_R, H * s - PUCK_R);
+  k.y = cl(y, PUCK_R, H * w.size - PUCK_R);
 };
 
 /**
@@ -120,8 +130,8 @@ const out = <T extends Puck | Paddle>(
   c: T,
   o: Puck | Obstacle,
   D: number,
-  fix: (c: T, x: number, y: number, s: number) => void,
-  s: number,
+  fix: (c: T, x: number, y: number, s: World) => void,
+  s: World,
   past = false,
 ): boolean => {
   let nx = c.x - o.x;
@@ -155,7 +165,7 @@ const out = <T extends Puck | Paddle>(
 
 /** Whether a puck at x, y stands clear of every paddle and obstacle, by SERVE_GAP. */
 const clear = (w: World, obs: Obstacle[], x: number, y: number): boolean =>
-  w.paddles.every(p => Math.hypot(p.x - x, p.y - y) > RR + SERVE_GAP) &&
+  w.paddles.every(p => Math.hypot(p.x - x, p.y - y) > rr(w) + SERVE_GAP) &&
   obs.every(o => Math.hypot(o.x - x, o.y - y) > o.r + PUCK_R + SERVE_GAP);
 
 /**
@@ -218,7 +228,7 @@ const bump = (w: World, obs: Obstacle[], was?: number[]): void =>
   obs.forEach((o, i) => {
     const k = w.puck;
     const kick = KICK * w.size;
-    if (!w.live || w.held >= 0 || off(w, i) || !out(k, o, o.r + PUCK_R, put, w.size)) {
+    if (!w.live || w.held >= 0 || off(w, i) || !out(k, o, o.r + PUCK_R, put, w)) {
       return;
     }
     const d = Math.hypot(k.x - o.x, k.y - o.y);
@@ -314,7 +324,7 @@ const twirl = (w: World, obs: Obstacle[], dt: number): void => {
   // In a shark's belly it swims along: no jump from its rim to its centre.
   [k.vx, k.vy] = o.kind == 'shark' ? [o.vx, o.vy] : [(x - k.x) / dt, (y - k.y) / dt];
   // A shark smaller than the puck swims lower than the puck may go: held inside the boards.
-  put(k, x, y, s);
+  put(k, x, y, w);
   if (!gone) {
     return;
   }
@@ -336,7 +346,7 @@ const twirl = (w: World, obs: Obstacle[], dt: number): void => {
   if (o.kind == 'shark') {
     const b = 2 * Math.PI * draw(w.seed, t);
     const [ux, uy] = [Math.cos(b), Math.sin(b)];
-    put(k, o.x + ux * (o.r + PUCK_R + 1), o.y + uy * (o.r + PUCK_R + 1), s);
+    put(k, o.x + ux * (o.r + PUCK_R + 1), o.y + uy * (o.r + PUCK_R + 1), w);
     k.vx = ux * FLING * s;
     k.vy = uy * FLING * s;
   }
@@ -344,7 +354,7 @@ const twirl = (w: World, obs: Obstacle[], dt: number): void => {
 
 /** A paddle out of the obstacles in play: it slides around them. */
 const avoid = (p: Paddle, w: World, obs: Obstacle[]): void =>
-  obs.forEach((o, i) => off(w, i) || out(p, o, o.r + PADDLE_R, place, w.size, true));
+  obs.forEach((o, i) => off(w, i) || out(p, o, o.r + paddleR(w.count), place, w, true));
 
 /** Empty world at tick 0: puck at the centre, no paddles, 0-0, every obstacle in play, intact. */
 export const createWorld = (arena: Arena = 'ice', size = 1, count = 7, seed = 0): World => ({
@@ -434,7 +444,7 @@ export const step = (w: World, dt: number, host = true): Team | -1 => {
       if (st?.gone >= 0 && w.tick + 1 - st.gone >= RESPAWN) {
         Object.assign(st, { hits: 0, gone: -1 });
         if (w.live) {
-          out(w.puck, o, o.r + PUCK_R + 1, put, w.size);
+          out(w.puck, o, o.r + PUCK_R + 1, put, w);
         }
       }
     });
@@ -461,7 +471,7 @@ const drive = (p: Paddle, w: World, obs: Obstacle[], dt: number): void => {
   // Aim at the clamped target so a target across the line still gets the full speed budget.
   // Under a genie's spell: it stays where it is (obstacles still push it).
   const still = w.obs.some(st => (st.cast ?? -1) >= 0 && st.victim == p.id);
-  const [tx, ty] = still ? [p.x, p.y] : clampPaddle(p.team, p.tx, p.ty, s);
+  const [tx, ty] = still ? [p.x, p.y] : clampPaddle(p.team, p.tx, p.ty, s, paddleR(w.count));
   let dx = tx - ox;
   let dy = ty - oy;
   const d = Math.hypot(dx, dy);
@@ -469,7 +479,7 @@ const drive = (p: Paddle, w: World, obs: Obstacle[], dt: number): void => {
     dx *= m / d;
     dy *= m / d;
   }
-  place(p, ox + dx, oy + dy, s);
+  place(p, ox + dx, oy + dy, w);
   avoid(p, w, obs);
   p.vx = (p.x - ox) / dt;
   p.vy = (p.y - oy) / dt;
@@ -486,7 +496,7 @@ export const skate = (w: World, dt: number): void => {
   for (let i = 0; i < n; i++) {
     for (const p of w.paddles) {
       drive(p, w, obs, dt / n);
-      if (out(p, w.puck, RR, place, w.size)) {
+      if (out(p, w.puck, rr(w), place, w)) {
         avoid(p, w, obs);
       }
     }
@@ -504,6 +514,7 @@ const sub = (w: World, dt: number, obs: Obstacle[], was?: number[]): Team | -1 =
   // Paddle that touched the puck in this sub-step: it alone puts a served puck in play.
   let hit = -1;
   let goal: Team | -1 = -1;
+  const RR = rr(w);
 
   w.paddles.forEach(p => drive(p, w, obs, dt));
   // Where they stand now: a crowded crease leaves one of them solid.
@@ -514,7 +525,7 @@ const sub = (w: World, dt: number, obs: Obstacle[], was?: number[]): Team | -1 =
     twirl(w, obs, dt);
   }
   if (w.held >= 0) {
-    ps.forEach(p => out(p, k, RR, place, s) && avoid(p, w, obs));
+    ps.forEach(p => out(p, k, rr(w), place, w) && avoid(p, w, obs));
     return -1;
   }
 
@@ -610,11 +621,11 @@ const sub = (w: World, dt: number, obs: Obstacle[], was?: number[]): Team | -1 =
   // crease to a ghost already on the puck: who is solid is decided again at each pass.
   for (let n = 0; n < 4; n++) {
     for (const p of solid(w.paddles, s)) {
-      if (out(p, k, RR, place, s)) {
+      if (out(p, k, RR, place, w)) {
         w.hit = w.last = p.id;
         w.live = true;
         avoid(p, w, obs);
-        out(k, p, RR, put, s);
+        out(k, p, RR, put, w);
       }
     }
     bump(w, obs, was);

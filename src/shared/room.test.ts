@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_NAME, MAX_PLAYERS, MAX_SIZE, SNAP_EVERY, TICK_HZ } from './constants';
+import { MAX_NAME, MAX_PLAYERS, MAX_SIZE, PADDLE_R, SNAP_EVERY, TICK_HZ } from './constants';
 import { decodeSnapshot, encodeInput } from './protocol';
 import type { ServerText } from './protocol';
 import { spawnPoint } from './physics';
@@ -320,11 +320,11 @@ describe('Room', () => {
     expect(texts(a).filter(m => m.t === 'roster')).toHaveLength(3);
   });
 
-  it('clamps inputs to the team half', async () => {
+  it('clamps inputs to the team half, for a mallet among obstacles', async () => {
     const { clampPaddle } = await import('./physics');
     const a = join(room);
     room.receive(a, encodeInput(2500, 300));
-    expect(clampPaddle).toHaveBeenLastCalledWith(0, 2500, 300, MAX_SIZE);
+    expect(clampPaddle).toHaveBeenLastCalledWith(0, 2500, 300, MAX_SIZE, PADDLE_R);
     for (let i = 0; i < SNAP_EVERY; i++) {
       room.tick();
     }
@@ -1158,7 +1158,7 @@ describe('Room tournament', () => {
           .map(([x, y]) => [x * MAX_SIZE, y * MAX_SIZE].map(v => Math.round(v * 16) / 16)),
       );
       room.receive(c, encodeInput(1500, 300));
-      expect(clampPaddle).toHaveBeenLastCalledWith(0, 1500, 300, MAX_SIZE);
+      expect(clampPaddle).toHaveBeenLastCalledWith(0, 1500, 300, MAX_SIZE, PADDLE_R);
 
       // In play: a newcomer gets the current rink, nobody else is bothered.
       start();
