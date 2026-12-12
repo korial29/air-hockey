@@ -1863,7 +1863,8 @@ describe('desert arena', () => {
       const next = obs(w)[5];
       expect(Math.hypot(next.x - at.x, next.y - at.y)).toBeLessThan(2);
       step(w, DT);
-      expect(shooter.x).toBeGreaterThan(sx);
+      // Moving again: at 14400 units/s it may already stand by an obstacle that turns it aside.
+      expect(Math.hypot(shooter.x - sx, shooter.y - sy)).toBeGreaterThan(1);
       expect(obstacles('desert', w.tick - STUN)[5]).toEqual({ ...obs(w)[5] });
     }
   });

@@ -33,8 +33,13 @@ export const paddleR = (count: number): number => (count ? PADDLE_R : BIG_R);
 
 /** Units per second. */
 export const PUCK_MAX_SPEED = 2400;
-/** Fast enough to keep up with a quick mouse flick (about 3000 px/s on a laptop-sized table). */
-export const PADDLE_MAX_SPEED = 7200;
+/**
+ * Fast enough to keep up with a quick mouse flick: the own half crossed in about 90 ms. 14400 (was
+ * 7200, the user's call: the client used to replay the own mallet on each snapshot, which ran it
+ * 2 to 3.5 × faster, and players took that as its speed). No tunnelling: a mallet and the puck
+ * close in by at most (14400 + 2400) / 240 = 70 units a step, under the 150 of their contact.
+ */
+export const PADDLE_MAX_SPEED = 14400;
 
 /** Physics steps per second (fixed step, server or local host). */
 export const TICK_HZ = 240;

@@ -38,6 +38,11 @@ const PING = 2000;
 const NAV = 52;
 /** Inputs go out on the pointer event, at most one per SEND ms; the rest on the next frame. */
 const SEND = 8;
+/**
+ * The browser's guess of where the pointer is by the next frame holds this long (ms), a frame and
+ * a half: past it, a pointer at rest is no longer led.
+ */
+const LEAD = 25;
 /** Where the locked pointer's sensitivity is remembered. */
 const SENS = 'air-hockey:sensitivity';
 
@@ -132,10 +137,15 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   let sens = +(localStorage.getItem(SENS) ?? 1) || 1;
   let told = -1e4;
   /**
-   * Moves come with pointerrawupdate: the pointermove after each would count a locked one twice,
-   * and send an unlocked target a frame ahead (its predicted point) and back on the next raw move.
+   * Moves come with pointerrawupdate: the pointermove after each would count a locked one twice.
+   * Unlocked, it brings only its lead, so its point does not take the target a frame ahead and
+   * the next raw move back.
    */
   let raw = false;
+  /** The unlocked pointer, client px; its lead to where the browser expects it next, and since when (ms). */
+  let pt: [number, number] | undefined;
+  let lead: [number, number] = [0, 0];
+  let led = -1e4;
   /** Local simulation of the puck and the own paddle. */
   const P = predict();
   let dirty = false;
@@ -239,7 +249,7 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
       } else {
         // The host puts paddles back on their spawn points at round start: drop the prediction
         // until the pointer moves again, or our paddle would be drawn where it no longer is.
-        me = aim = undefined;
+        me = aim = pt = undefined;
         smooth = oneEuro();
       }
       reset(P, m.phase, m.arena, m.size, m.count, m.seed);
@@ -291,26 +301,27 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     }
     const z = P.w.size;
     raw ||= e.type == 'pointerrawupdate';
-    if (raw && e.type == 'pointermove') {
-      // Seen already, as a raw move.
-    } else if (locked()) {
+    const again = raw && e.type == 'pointermove';
+    if (locked()) {
       const from = aim ?? (P.me && [P.me.x, P.me.y]);
-      if (from) {
+      if (from && !again) {
         const k = gain(g3, team, z, canvas.clientHeight) * sens;
         const [dx, dy] = step(team, e.movementX, e.movementY, k);
         aim = clampPaddle(team, from[0] + dx, from[1] + dy, z, paddleR(P.w.count));
       }
     } else {
-      const r = canvas.getBoundingClientRect();
       // Where the browser expects the pointer to be by the next frame, where it can tell: the
-      // mallet is drawn a frame or two after the event, it then stands under the pointer.
-      const { clientX: x, clientY: y } = e.getPredictedEvents?.().at(-1) ?? e;
-      aim = clampPaddle(
-        team,
-        ...reach(g3, team, z, (x - r.left) / r.width, (y - r.top) / r.height),
-        z,
-        paddleR(P.w.count),
-      );
+      // mallet is drawn a frame or two after the event, it then stands under the pointer. Kept as
+      // a lead over the point, for the raw moves until the next guess.
+      const q = e.getPredictedEvents?.().at(-1);
+      if (q) {
+        lead = [q.clientX - e.clientX, q.clientY - e.clientY];
+        led = performance.now();
+      }
+      if (!again) {
+        pt = [e.clientX, e.clientY];
+      }
+      point(performance.now());
     }
     if (
       e.type == 'pointerdown' &&
@@ -327,6 +338,23 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     if (performance.now() - sent >= SEND) {
       input();
     }
+  };
+  /** The unlocked pointer, led while its lead holds, to the own target. */
+  const point = (now: number) => {
+    const team = players.get(you)?.team;
+    if (!pt || team == null || !g3 || locked()) {
+      return;
+    }
+    const k = now - led < LEAD ? 1 : 0;
+    const [x, y] = [pt[0] + k * lead[0], pt[1] + k * lead[1]];
+    const r = canvas.getBoundingClientRect();
+    const z = P.w.size;
+    aim = clampPaddle(
+      team,
+      ...reach(g3, team, z, (x - r.left) / r.width, (y - r.top) / r.height),
+      z,
+      paddleR(P.w.count),
+    );
   };
   /** The own target, filtered from the pointer: on each move and each frame, still or not. */
   const track = (now: number) => {
@@ -708,6 +736,11 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
   const frame = () => {
     raf = requestAnimationFrame(frame);
     const now = performance.now();
+    // A lead run out with no move since: the target back under the pointer.
+    if ((lead[0] || lead[1]) && now - led >= LEAD) {
+      lead = [0, 0];
+      point(now);
+    }
     track(now);
     input();
     if (open && now - pinged >= PING) {
