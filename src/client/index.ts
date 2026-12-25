@@ -20,7 +20,7 @@ import { sound } from './sound';
 import { countdown, hud, pen, stadium, text, veil, surface, welcome } from './render';
 import { scene } from './three';
 import type { Obstacle3D, Spell3D, Thing3D, View3D } from './three';
-import { CH, frameOf, sample } from './util';
+import { CH, frameOf, podium, sample } from './util';
 import type { Stamped } from './util';
 
 export type { Phase, PlayerInfo, Rank, SocketLike, Team } from '../shared/types';
@@ -632,7 +632,8 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         }
       });
     }
-    if (g3) {
+    const ended = match?.phase == 'end' && !msg && open;
+    if (g3 && !ended) {
       g3.side(players.get(you)?.team ?? 0);
       // prettier-ignore
       rings = rings.filter(r => now - r[2] < 450);
@@ -728,13 +729,27 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
     if (tip) {
       text(tip, L.w / 2, L.h - f, f * 0.9, 'center', '#fffd');
     }
-    if (phase == 'end' && !label) {
-      // W × CH, scaled to the canvas height and centred, dark on the sides.
-      c.fillStyle = '#08131d';
-      c.fillRect(L.x, 0, L.w - 2 * L.x, L.h);
-      const z = (k * L.h) / CH;
-      c.setTransform(z, 0, 0, z, (k * L.w - z * W) / 2, 0);
-      stadium(ranking, winner, now);
+    if (ended && g3) {
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.clearRect(0, 0, canvas.width, canvas.height);
+      const at = g3.podium({
+        now,
+        top: podium(ranking).map(({ id, color }) => ({ id, color })),
+        crowd: ranking.map(r => r.color),
+      });
+      // W × CH, as large as the canvas holds, centred.
+      const z = Math.min(canvas.height / CH, canvas.width / W);
+      const [x, y] = [(canvas.width - z * W) / 2, (canvas.height - z * CH) / 2];
+      c.setTransform(z, 0, 0, z, x, y);
+      stadium(
+        ranking,
+        winner,
+        (...p) => {
+          const [fx, fy] = at(...p);
+          return [(fx * canvas.width - x) / z, (fy * canvas.height - y) / z];
+        },
+        y / z,
+      );
     }
   };
 

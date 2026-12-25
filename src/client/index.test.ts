@@ -7,7 +7,7 @@ import type { Obstacle, Rank, SocketLike, Team } from '../shared/types';
 import { airHockey } from './index';
 import type * as Predict from './predict';
 import type * as Sound from './sound';
-import type { View3D } from './three';
+import type { Podium3D, View3D } from './three';
 import { CREASE, PADDLE_R, PUCK_R, STUN, W } from '../shared/constants';
 import { TOP } from './util';
 
@@ -86,8 +86,14 @@ vi.mock('./predict', async importOriginal => {
  * fraction times the rink), and back. fake.gl false: no WebGL2.
  */
 const views = vi.hoisted(() => [] as View3D[]);
+const stands = vi.hoisted(() => [] as Podium3D[]);
 const gl = vi.hoisted(() => ({ on: true }));
 vi.mock('./three', () => ({
+  STEPS: [
+    [0, 560],
+    [-640, 400],
+    [640, 330],
+  ],
   scene: () =>
     gl.on
       ? {
@@ -101,12 +107,18 @@ vi.mock('./three', () => ({
             x / (2500 * size),
             (y / size + 200) / 1500,
           ],
+          podium: (v: Podium3D) => {
+            stands.push(v);
+            return (x: number, y: number) => [0.5 + x / 5000, 0.8 - y / 2500];
+          },
           side: () => {},
           resize: () => {},
           destroy: () => {},
         }
       : null,
 }));
+/** The last podium drawn. */
+const stand = () => stands[stands.length - 1];
 /** The last view drawn. */
 const last = () => views[views.length - 1];
 
@@ -637,7 +649,7 @@ describe('airHockey', () => {
     expect(y('Left 2 – 0 Right')).toBeLessThan(1500 / 2);
 
     send({ phase: 'end', round: 2, wins: [2, 0], winner: 0, ranking });
-    // Title, winners, podium (step numbers, goals, names), medals, points ranking.
+    // Title, winners, podium (step numbers, goals, names), points ranking.
     expect(draw()).toEqual(
       expect.arrayContaining([
         '🏆 Left team wins',
@@ -653,9 +665,10 @@ describe('airHockey', () => {
         '3. p3',
       ]),
     );
-    expect(texts.styles).toEqual(expect.arrayContaining(['#fc3', '#cfd6df']));
-    // Bronze only on the empty 3rd block's band: no medal without a player.
-    expect(texts.styles.filter(s => s == '#cd7f32')).toHaveLength(1);
+    // The two still there stand on it, most goals first; nobody on the third step.
+    expect(stand().top.map(r => r.id)).toEqual([2, 1]);
+    // Its place in the 3D view: the first over the second.
+    expect(y('p2')).toBeLessThan(y('p1')!);
     expect(texts.some(t => t.includes('more'))).toBe(false);
 
     // 16 players: the ranking shows what fits, then "+N more"; the podium is full.
@@ -670,7 +683,8 @@ describe('airHockey', () => {
       expect.arrayContaining(['1. p1', '4. p4', '+12 more', 'p16', '15 goals', 'p14']),
     );
     expect(texts).not.toContain('5. p5');
-    expect(texts.styles).toContain('#cd7f32');
+    expect(stand().top.map(r => r.id)).toEqual([16, 15, 14]);
+    expect(stand().crowd).toHaveLength(16);
 
     expect(match).toHaveBeenCalledTimes(6);
     game.destroy();
