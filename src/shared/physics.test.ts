@@ -439,6 +439,34 @@ describe('paddle hits', () => {
     expect(Math.abs(w.puck.vy)).toBeLessThan(1);
   });
 
+  it('strikes with the speed of the hand, whenever its targets come', () => {
+    // A hand at v, its target sent every 8 or 16 ms: the mallet covers each in a sub-step or two.
+    for (const size of [1, 2]) {
+      for (const every of [2, 4]) {
+        // At rest, then coming at the mallet: struck even while it waits for its next target.
+        for (const u of [0, -300]) {
+          const v = 800;
+          // The puck a little further each time: struck at every moment between two targets.
+          for (let gap = 0; gap < v / 60; gap += v / 1920) {
+            const p = paddle(0, 200, (H * size) / 2);
+            const w = world(500 + gap, (H * size) / 2, u, 0, [p]);
+            w.size = size;
+            for (let i = 0; i < TICK_HZ && w.hit == -1; i++) {
+              if (i % every == 0) {
+                p.tx = 200 + v * i * DT;
+              }
+              step(w, DT);
+            }
+            // A bounce off a mallet at v: 1.9 v - 0.9 u (E 0.9). The speed it was struck with:
+            const strike = (w.puck.vx + 0.9 * u) / 1.9 / v;
+            expect(strike).toBeGreaterThan(0.4);
+            expect(strike).toBeLessThan(1.8);
+          }
+        }
+      }
+    }
+  });
+
   it('a still paddle only bounces the puck back, slower', () => {
     const w = world(400, H / 2, -1000, 0, [paddle(0, 300, H / 2)]);
     run(w, 10);

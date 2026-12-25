@@ -24,6 +24,7 @@ import {
   PUCK_R,
   RESPAWN,
   STUN,
+  SWING,
   W,
 } from './constants';
 import type { Arena, Obstacle, Paddle, Puck, Team, World } from './types';
@@ -483,6 +484,9 @@ const drive = (p: Paddle, w: World, obs: Obstacle[], dt: number): void => {
   avoid(p, w, obs);
   p.vx = (p.x - ox) / dt;
   p.vy = (p.y - oy) / dt;
+  const e = 1 - Math.exp(-dt / SWING);
+  p.hx = (p.hx ?? 0) + e * (p.vx - (p.hx ?? 0));
+  p.hy = (p.hy ?? 0) + e * (p.vy - (p.hy ?? 0));
 };
 
 /**
@@ -551,7 +555,7 @@ const sub = (w: World, dt: number, obs: Obstacle[], was?: number[]): Team | -1 =
       ny /= d;
       k.x = p.x + nx * RR;
       k.y = p.y + ny * RR;
-      const vn = (k.vx - p.vx) * nx + (k.vy - p.vy) * ny;
+      const vn = (k.vx - p.hx!) * nx + (k.vy - p.hy!) * ny;
       if (vn < 0) {
         k.vx -= (1 + E) * vn * nx;
         k.vy -= (1 + E) * vn * ny;

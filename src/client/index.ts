@@ -365,6 +365,11 @@ export const airHockey = (container: HTMLElement, opts: AirHockeyOptions): AirHo
         me = n;
         dirty = true;
       }
+      // At once, not on the next frame: a snapshot in between steps the own mallet up to now, with
+      // the old target it stood still for that frame, then jumped.
+      if (P.me) {
+        [P.me.tx, P.me.ty] = n;
+      }
     }
   };
   const input = () => {

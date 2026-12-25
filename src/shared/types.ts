@@ -31,6 +31,9 @@ export interface Paddle {
   y: number;
   vx: number;
   vy: number;
+  /** Velocity it strikes the puck with: vx, vy averaged over SWING (see drive in physics.ts). */
+  hx?: number;
+  hy?: number;
   /** Target the player is pointing at; the paddle moves toward it at PADDLE_MAX_SPEED. */
   tx: number;
   ty: number;
