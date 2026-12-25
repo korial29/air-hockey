@@ -435,6 +435,56 @@ describe('airHockey', () => {
     game.destroy();
   });
 
+  it('moves the own mallet on every frame, a snapshot just before it or not', () => {
+    fakeContext();
+    let frame: FrameRequestCallback = () => {};
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => ((frame = cb), 1));
+    let now = 1000;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const socket = fakeSocket();
+    const game = airHockey(document.body, { name: 'Ana', socket });
+    socket.onopen!();
+    const canvas =
+      document.body.firstElementChild!.shadowRoot!.querySelector<HTMLCanvasElement>(
+        'canvas:last-of-type',
+      )!;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 600 }) as DOMRect;
+    const send = (m: object) => socket.onmessage!({ data: JSON.stringify(m) });
+    send({ t: 'roster', you: 3, players: [{ id: 3, name: 'Ana', color: '#f00', team: 0 }] });
+    send({ t: 'match', phase: 'play', arena: 'classic', round: 1, wins: [0, 0] });
+    const snap = () =>
+      socket.onmessage!({
+        data: encodeSnapshot({
+          tick: 9,
+          score: [0, 0],
+          puck: { x: 2000, y: 1000, vx: 0, vy: 0 },
+          paddles: [{ id: 3, x: 250, y: 250 }],
+        }),
+      });
+    const mallet = () => last().paddles[0].x;
+    snap();
+    // A steady hand, 4 px (10 units) each 4 ms; a snapshot 1 ms before every third frame.
+    const steps: number[] = [];
+    for (let i = 0, x = 100; i < 20; i++) {
+      for (let j = 0; j < 4; j++) {
+        now += 3;
+        if (j == 3 && i % 3 == 0) {
+          snap();
+        }
+        now += 1;
+        canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: (x += 4), clientY: 180 }));
+      }
+      const from = i && mallet();
+      frame(0);
+      steps.push(mallet() - from);
+    }
+    // 40 units a frame, the first ones aside (the filter picks up speed): none still, none double.
+    expect(Math.min(...steps.slice(5))).toBeGreaterThan(20);
+    expect(Math.max(...steps.slice(5))).toBeLessThan(60);
+    clock.mockRestore();
+    game.destroy();
+  });
+
   it('locks a mouse pointer on a click in play, steers by its moves, frees it off play', () => {
     fakeContext();
     let frame: FrameRequestCallback = () => {};
@@ -1601,8 +1651,8 @@ describe('feedback', () => {
     // The pointer far ahead of the mallet, a second later (the filter takes it as is): a ring
     // there, in its colour, before the mallet catches up.
     t += 1000;
-    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 400, clientY: 400 }));
     snap(250, 250);
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 400, clientY: 400 }));
     t += 16;
     frame(0);
     expect(last().aim).toEqual([expect.any(Number), expect.any(Number), '#f00']);

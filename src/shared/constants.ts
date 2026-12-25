@@ -40,6 +40,12 @@ export const PUCK_MAX_SPEED = 2400;
  * close in by at most (14400 + 2400) / 240 = 70 units a step, under the 150 of their contact.
  */
 export const PADDLE_MAX_SPEED = 14400;
+/**
+ * A strike uses the mallet's velocity averaged over about this long, in s. Targets come every 8 to
+ * 16 ms and the mallet covers each in a sub-step or two, then waits for the next: its velocity of
+ * one sub-step is several times the hand's, or zero.
+ */
+export const SWING = 0.012;
 
 /** Physics steps per second (fixed step, server or local host). */
 export const TICK_HZ = 240;
