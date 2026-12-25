@@ -70,6 +70,28 @@ export interface Camera {
   fit: [number, number, number, number];
 }
 
+/** Eyes at eye, looking at to, through a lens of that focal length: view-projection, axes. */
+export const look = (eye: V3, to: V3, focal: number, aspect: number) => {
+  const fw = norm(sub(to, eye));
+  const rt = norm(cross(fw, [0, 1, 0]));
+  const up = cross(rt, fw);
+  // prettier-ignore
+  const view = new Float32Array([
+    rt[0], up[0], -fw[0], 0,
+    rt[1], up[1], -fw[1], 0,
+    rt[2], up[2], -fw[2], 0,
+    -dot(rt, eye), -dot(up, eye), dot(fw, eye), 1,
+  ]);
+  // prettier-ignore
+  const persp = new Float32Array([
+    focal / aspect, 0, 0, 0,
+    0, focal, 0, 0,
+    0, 0, (NEAR + FAR) / (NEAR - FAR), -1,
+    0, 0, (2 * NEAR * FAR) / (NEAR - FAR), 0,
+  ]);
+  return { PV: mul(persp, view), rt, up, fw };
+};
+
 /**
  * The eyes of a player of that team, standing behind their own goal (the left one for team 0) and
  * looking down the table, on a canvas of aspect w / h: the table, boards included, spans the full
@@ -80,25 +102,8 @@ export interface Camera {
 export const camera = (team: number, w: number, h: number, top: number): Camera => {
   const s = team ? -1 : 1;
   const eye: V3 = [-s * (W / 2 + BACKOFF), EYE, 0];
-  const fw = norm(sub([s * (W / 2) * AIM, 0, 0], eye));
-  const rt = norm(cross(fw, [0, 1, 0]));
-  const up = cross(rt, fw);
-  // prettier-ignore
-  const view = new Float32Array([
-    rt[0], up[0], -fw[0], 0,
-    rt[1], up[1], -fw[1], 0,
-    rt[2], up[2], -fw[2], 0,
-    -dot(rt, eye), -dot(up, eye), dot(fw, eye), 1,
-  ]);
   const aspect = w / h;
-  // prettier-ignore
-  const persp = new Float32Array([
-    FOCAL / aspect, 0, 0, 0,
-    0, FOCAL, 0, 0,
-    0, 0, (NEAR + FAR) / (NEAR - FAR), -1,
-    0, 0, (2 * NEAR * FAR) / (NEAR - FAR), 0,
-  ]);
-  const PV = mul(persp, view);
+  const { PV, rt, up, fw } = look(eye, [s * (W / 2) * AIM, 0, 0], FOCAL, aspect);
   const pts: number[][] = [];
   for (const x of [-1, 1]) {
     for (const z of [-1, 1]) {
